@@ -756,7 +756,11 @@ wrap_resource_request_handler! {
 
 // ---------------------------------------------------------------- updates
 
-const RELEASES: &str = "https://github.com/gerixon0405-lgtm/prizma/releases/download/";
+/// Any owner is fine: the address comes from the list of our repository's number (REPO_ID in app.js), and the owner can be renamed.
+fn is_release(url: &str) -> bool {
+    let path = url.strip_prefix("https://github.com/").and_then(|u| u.split_once('/')).map(|(_, path)| path);
+    path.is_some_and(|p| p.starts_with("prizma/releases/download/")) && !url.contains("..")
+}
 
 /// Only a copy put in place by the installer may replace itself.
 fn updatable() -> bool {
@@ -959,7 +963,7 @@ fn command(win: i32, m: Value) {
             Some("get") => {
                 let (url, sha) = (txt("url"), txt("sha"));
                 let ui = st(|s| s.wins.get(&win).and_then(|w| w.ui.clone())).and_then(|b| b.host());
-                if let Some(h) = ui.filter(|_| updatable() && url.starts_with(RELEASES) && !url.contains("..")) {
+                if let Some(h) = ui.filter(|_| updatable() && is_release(&url)) {
                     st(|s| s.update = Some((url.clone(), sha)));
                     h.start_download(Some(&url.as_str().into()));
                 }
@@ -1910,6 +1914,14 @@ mod tests {
         assert_eq!(free_name(&d, "../../b"), d.join("b"));
         assert_eq!(free_name(&d, ".."), d.join("letoltes"));
         fs::remove_dir_all(d).unwrap();
+    }
+    #[test]
+    fn updates_come_from_releases() {
+        assert!(is_release("https://github.com/greggiee/prizma/releases/download/v1.3.1/PrizmaSetup.exe"));
+        assert!(is_release("https://github.com/renamed/prizma/releases/download/v9.0.0/prizma-linux-x64.tar.xz"));
+        for bad in ["https://github.com/a/prizma/releases/download/../../../b/x/raw/y", "https://github.com/a/b/prizma/releases/download/x", "https://github.com.evil.hu/a/prizma/releases/download/x", "http://github.com/a/prizma/releases/download/x"] {
+            assert!(!is_release(bad), "{bad}");
+        }
     }
     #[test]
     fn hosts_and_slugs() {

@@ -37,7 +37,7 @@ function icon(n) {
 const hue = t => [...t].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 360, 7);
 const site = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
 const isYT = u => /(^|\.)youtube\.com$/.test(site(u));
-const REPO = 'gerixon0405-lgtm/prizma';
+const REPO = 'greggiee/prizma', REPO_ID = 1509450811; // updates go by the number: it stays when the owner is renamed, and nobody else can take it
 let LOGO = '', FACE = '';
 /** Favicon with a letter tile as fallback. */
 function face(o) {
@@ -463,7 +463,7 @@ let UP = null; // the release newer than this one, if there is any
 const newer = (a, b) => { const [x, y] = [a, b].map(v => v.replace(/^v/, '').split('.').map(Number)), i = [0, 1, 2].find(i => (x[i] || 0) !== (y[i] || 0)); return i !== undefined && x[i] > (y[i] || 0); };
 async function updateCheck(asked) {
   try {
-    const r = await (await fetch(`https://api.github.com/repos/${REPO}/releases/latest`)).json(), a = r.assets?.find(a => a.name === (S.windows ? 'PrizmaSetup.exe' : 'prizma-linux-x64.tar.xz')), sha = /^sha256:([0-9a-f]{64})$/.exec(a?.digest)?.[1];
+    const r = await (await fetch(`https://api.github.com/repositories/${REPO_ID}/releases/latest`)).json(), a = r.assets?.find(a => a.name === (S.windows ? 'PrizmaSetup.exe' : 'prizma-linux-x64.tar.xz')), sha = /^sha256:([0-9a-f]{64})$/.exec(a?.digest)?.[1];
     if (!sha || !newer(r.tag_name, S.version)) return asked && toast('You have the latest Prizma ✓');
     UP = { version: r.tag_name.replace(/^v/, ''), url: a.browser_download_url, sha, mb: Math.round(a.size / 1e6), text: (r.body || '').replace(/[*#`]/g, '').slice(0, 700) }; toolbar();
     if (asked || localStorage.seen !== UP.version && !popped()) updateAsk(); localStorage.seen = UP.version;

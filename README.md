@@ -6,7 +6,7 @@
 
 **A liquid glass web browser that you shape. Written in Rust, on Chromium's engine.**
 
-[**Download for Windows and Linux**](https://github.com/gerixon0405-lgtm/prizma/releases/latest)
+[**Download for Windows and Linux**](https://github.com/greggiee/prizma/releases/latest)
 
 English · Magyar · Deutsch · Español · Français
 
@@ -63,7 +63,7 @@ The first start shows a short introduction where you pick the language and the l
 - Windows installer, built on Linux: `packaging/build-windows.sh` (the tools it needs are listed at the top of the script)
 - The build scripts download the engine with `packaging/motor.sh`. It is the CEF package of [anomalyco/cef-builds](https://github.com/anomalyco/cef-builds): the same version as the official one, but with H.264 and AAC decoders. The script only accepts files with the SHA-256 fingerprints written in it.
 - H.264 and AAC are patented formats. If you distribute Prizma, it is up to you to find out whether you need a license for them.
-- Releasing: `packaging/release.sh 1.3.0 "What is new"`. Everybody gets it as an update.
+- Releasing: `packaging/release.sh 1.3.1 "What is new"`. Everybody gets it as an update.
 
 | File | What it is for |
 |---|---|
