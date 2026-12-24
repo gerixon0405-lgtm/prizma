@@ -1,0 +1,10 @@
+<!doctype html><meta charset="utf-8"><title>Prizma telepítő</title>
+<!-- the installer's three screens; rendered to art.xz by render.mjs -->
+<style>
+*{box-sizing:border-box;margin:0}body{width:720px;height:440px;overflow:hidden;font-family:"Segoe UI Variable Display",Inter,"Adwaita Sans",system-ui,sans-serif;color:#f4f6ff;background:radial-gradient(circle at 8% 0,#4a3dff,transparent 46%),radial-gradient(circle at 100% 22%,#c42a94,transparent 44%),radial-gradient(circle at 78% 112%,#e98a3c,transparent 40%),radial-gradient(circle at 26% 118%,#0f8f97,transparent 46%),#0b0d1a}
+.g{background:linear-gradient(160deg,#ffffff38,#ffffff0f 55%,#ffffff24);box-shadow:inset 0 1px 1px #ffffffb0,inset 0 -1px 1px #ffffff30,0 18px 50px #0007}
+.card{position:absolute;inset:34px 40px;border-radius:34px;display:flex;flex-direction:column;align-items:center;padding-top:34px}img{width:104px;filter:drop-shadow(0 12px 22px #0008)}h1{font-size:44px;letter-spacing:-.02em;margin-top:8px;font-weight:700}p{font-size:16px;color:#dfe4ff;margin-top:6px}small{position:absolute;bottom:20px;font-size:12px;color:#c9d0f3}
+.b{position:absolute;left:250px;top:302px;width:220px;height:52px;border-radius:26px;display:grid;place-items:center;font-size:18px;font-weight:650;background:linear-gradient(#fff,#d9e0ff);color:#12142b;box-shadow:0 10px 30px #0006}
+.bar{position:absolute;left:150px;top:322px;width:420px;height:14px;border-radius:7px;background:#0007;box-shadow:inset 0 1px 3px #000a}.x{position:absolute;right:52px;top:46px;width:32px;height:32px;border-radius:16px;display:grid;place-items:center;font-size:17px;color:#fff}
+</style><body><div class="g card"><img src="icon.png"><h1>Prizma</h1><p id="t"></p><small id="s"></small></div><div id="b"></div><div class="x" id="x">✕</div>
+<script>const n=location.hash.slice(1)||'0';t.textContent=['A böngésző, amelyet te formálsz.','Telepítés folyamatban…','Kész! Jó böngészést.'][n];s.textContent=n==='0'?'Csak a te fiókodba települ, rendszergazdai jog nem kell hozzá.':'';b.className=n==='1'?'bar':'b';b.textContent=['Telepítés','','Indítás'][n];if(n==='1')x.remove()</script>

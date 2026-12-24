@@ -1,0 +1,1703 @@
+//! Prizma: a thin Rust shell around Chromium (CEF).
+//!
+//! The interface is an HTML page (`ui/`) filling the window. It owns the tab model and
+//! talks to this side through one CDP binding (`native`); this side owns the windows, the
+//! tab browsers and the files. Every tab is a real Chrome-style browser, so extensions,
+//! the Web Store, DevTools and chrome:// pages work.
+mod ext;
+mod native;
+
+use cef::{args::Args, wrapper::stream_resource_handler::StreamResourceHandler, *};
+use native::Rc4;
+use serde_json::{Map, Value, json};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    ffi::c_void,
+    fs,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering::Relaxed},
+};
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Kind {
+    /// The HTML interface.
+    Ui,
+    Tab,
+    /// Hidden chrome://extensions page: the only place with the extension management API.
+    Host,
+    /// An extension's action popup.
+    Popup,
+    /// The background page of a Firefox add-on, never shown.
+    Bg,
+}
+
+#[derive(Clone, Copy)]
+struct Role {
+    kind: Kind,
+    win: i32,
+    id: i64,
+}
+
+/// Where new tabs are created until the interface places them, so nothing flashes up.
+const OFFSCREEN: i32 = -20000;
+
+type Reply = Box<dyn FnOnce(Value)>;
+
+struct Win {
+    window: Window,
+    ui: Option<Browser>,
+    ready: bool,
+    closing: bool,
+    layout: Value,
+    host_ready: bool,
+    host_queue: Vec<(String, Reply)>,
+    /// Who gets the keys: a tab or extension popup, or the UI (`None`).
+    focus: Option<i64>,
+}
+
+struct Tab {
+    win: i32,
+    browser: Browser,
+    _observer: Option<Registration>,
+    /// Page script registered for the current site, see `prepare_page`.
+    script: Option<String>,
+    placed: Option<(Rc4, Vec<Rc4>)>,
+    /// Open the editor again once the page has reloaded.
+    reopen: bool,
+    /// The common tab of a room: its registered script, and the world it runs in once the page is there.
+    room: Option<(String, i64)>,
+}
+
+#[derive(Default)]
+struct State {
+    root: PathBuf,
+    profile: String,
+    incognito: bool,
+    wins: HashMap<i32, Win>,
+    tabs: HashMap<i64, Tab>,
+    ui_observers: Vec<Registration>,
+    next: i32,
+    keys: HashSet<String>,
+    edits: Map<String, Value>,
+    goryon: bool,
+    replies: HashMap<i32, Reply>,
+    hwvideo: bool,
+    first_url: HashMap<i64, String>,
+    /// The next download asks where to go.
+    save_as: bool,
+    popups: HashMap<i64, Value>,
+    load_dir: Option<String>,
+    xpi: HashSet<String>,
+    downloads: HashMap<u32, DownloadItemCallback>,
+    /// Background pages by extension id, and the folder of the extension.
+    bgs: HashMap<String, (i64, PathBuf)>,
+    /// Background pages that decide about requests.
+    judges: Vec<i64>,
+    /// Requests waiting for them, see `judge`.
+    asks: HashMap<i32, Ask>,
+    /// Blockers still starting, and the requests made meanwhile.
+    starting: HashSet<i64>,
+    held: Vec<(Ask, Value)>,
+    /// The new version being downloaded: address and SHA-256.
+    update: Option<(String, String)>,
+    /// Its installer, run when this process ends, and whether it should start Prizma again.
+    installer: Option<PathBuf>,
+    restart: bool,
+    browsers: i32,
+}
+
+/// Neither shown nor hidden yet: differs from every layout, so the next one acts on it.
+const UNPLACED: Option<(Rc4, Vec<Rc4>)> = Some((Rc4 { x: 0, y: 0, w: 0, h: 0 }, vec![]));
+
+/// A request held back until the add-ons have decided.
+struct Ask {
+    req: Request,
+    cb: Callback,
+    left: usize,
+}
+
+/// Set while some add-on wants to decide about requests, so that others cost nothing.
+static JUDGED: AtomicBool = AtomicBool::new(false);
+
+thread_local!(static STATE: RefCell<State> = RefCell::default());
+
+/// Short borrow of the state. Never call into CEF inside: it can call straight back.
+fn st<R>(f: impl FnOnce(&mut State) -> R) -> R {
+    STATE.with(|s| f(&mut s.borrow_mut()))
+}
+
+fn s(v: Option<&CefString>) -> String {
+    v.map(|v| v.to_string()).unwrap_or_default()
+}
+fn us(v: &CefStringUserfree) -> String {
+    CefString::from(v).to_string()
+}
+/// Takes the list instead of cloning it: the crate's clone of a borrowed list is empty.
+fn first_of(l: &mut CefStringList) -> Option<String> {
+    std::mem::take(l).into_iter().next()
+}
+fn host_id(win: i32) -> i64 {
+    -(win as i64) * 10 - 1
+}
+fn popup_id(win: i32) -> i64 {
+    -(win as i64) * 10 - 2
+}
+fn tab(id: i64) -> Option<Browser> {
+    st(|s| s.tabs.get(&id).map(|t| t.browser.clone()))
+}
+fn window(win: i32) -> Option<Window> {
+    st(|s| s.wins.get(&win).map(|w| w.window.clone()))
+}
+
+// ---------------------------------------------------------------- files
+
+fn base_dir() -> PathBuf {
+    let env = |k| std::env::var_os(k).map(PathBuf::from);
+    if cfg!(windows) {
+        env("LOCALAPPDATA").unwrap_or_else(std::env::temp_dir).join("Prizma")
+    } else {
+        env("XDG_DATA_HOME").or_else(|| env("HOME").map(|h| h.join(".local/share"))).unwrap_or_else(std::env::temp_dir).join("prizma")
+    }
+}
+
+fn profile_dir() -> PathBuf {
+    st(|s| s.root.join(&s.profile))
+}
+
+fn slug(name: &str) -> String {
+    let s: String = name.to_lowercase().chars().filter_map(|c| match c {
+        'a'..='z' | '0'..='9' => Some(c),
+        'á' => Some('a'),
+        'é' => Some('e'),
+        'í' => Some('i'),
+        'ó' | 'ö' | 'ő' => Some('o'),
+        'ú' | 'ü' | 'ű' => Some('u'),
+        ' ' | '-' | '_' => Some('-'),
+        _ => None,
+    }).take(40).collect();
+    s.trim_matches('-').to_string()
+}
+
+fn read_json(p: &Path) -> Value {
+    fs::read(p).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null)
+}
+
+/// Write to a temp file and rename, so a crash never leaves half a settings file.
+fn write_json(p: &Path, v: &Value) {
+    let tmp = p.with_extension("tmp");
+    let done = fs::write(&tmp, serde_json::to_vec(v).unwrap()).and_then(|_| {
+        #[cfg(unix)] // friends.json holds a secret key
+        fs::set_permissions(&tmp, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+        fs::rename(&tmp, p)
+    });
+    if let Err(e) = done {
+        eprintln!("prizma: {} mentése sikertelen: {e}", p.display());
+    }
+}
+
+fn profiles() -> Vec<Value> {
+    let root = st(|s| s.root.clone());
+    let mut all: Vec<Value> = fs::read_dir(root).into_iter().flatten().flatten().filter_map(|e| {
+        let mut v = read_json(&e.path().join("profile.json"));
+        v.as_object_mut()?.insert("id".into(), json!(e.file_name().to_str()?));
+        Some(v)
+    }).collect();
+    all.sort_by_key(|v| v["id"].as_str().map(String::from));
+    all
+}
+
+fn spawn_self(args: &[String]) {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Err(e) = std::process::Command::new(exe).args(args).spawn() {
+            eprintln!("prizma: új folyamat indítása sikertelen: {e}");
+        }
+    }
+}
+
+// ---------------------------------------------------------------- UI + CDP plumbing
+
+/// Sends an event to the interface of window `win`.
+fn ui(win: i32, ev: Value) {
+    let b = st(|s| s.wins.get(&win).filter(|w| w.ready).and_then(|w| w.ui.clone()));
+    if let Some(f) = b.and_then(|b| b.main_frame()) {
+        f.execute_java_script(Some(&format!("P.on({ev})").as_str().into()), None, 0);
+    }
+}
+
+fn cdp(b: &Browser, method: &str, params: Value, reply: Option<Reply>) {
+    let id = st(|s| {
+        s.next += 1;
+        let id = s.next;
+        if let Some(r) = reply {
+            s.replies.insert(id, r);
+        }
+        id
+    });
+    let msg = json!({ "id": id, "method": method, "params": params }).to_string();
+    if let Some(h) = b.host() {
+        h.send_dev_tools_message(Some(msg.as_bytes()));
+    }
+}
+
+/// Gives the keyboard to whoever owns it in this window.
+fn refocus(win: i32) {
+    let Some((w, b)) = st(|s| {
+        let w = s.wins.get(&win)?;
+        Some((w.window.clone(), w.focus.and_then(|id| s.tabs.get(&id)).map(|t| t.browser.clone()).or(w.ui.clone())))
+    }) else { return };
+    let Some(h) = b.and_then(|b| b.host()) else { return };
+    let child = st(|s| s.wins.get(&win).is_some_and(|w| w.focus.is_some_and(|id| s.tabs.contains_key(&id))));
+    let target = if child { h.window_handle() } else { w.window_handle() };
+    if native::has_focus(target) {
+        return; // setting it again would blur the page in the middle of a click
+    }
+    native::focus(target);
+    h.set_focus(1);
+}
+
+/// The user clicked somewhere: a click on a page moves the keyboard there.
+#[cfg(target_os = "linux")]
+fn clicked() {
+    let tops: Vec<_> = st(|s| s.wins.iter().map(|(i, w)| (*i, w.window.clone())).collect());
+    for (win, w) in tops {
+        let child = native::under_pointer(w.window_handle());
+        let tabs: Vec<_> = st(|s| s.tabs.iter().filter(|(_, t)| t.win == win).map(|(id, t)| (*id, t.browser.clone())).collect());
+        let hit = tabs.into_iter().find(|(_, b)| child != 0 && b.host().is_some_and(|h| h.window_handle() == child));
+        let Some((id, _)) = hit else { continue };
+        if st(|s| s.wins.get_mut(&win).is_some_and(|w| w.focus.replace(id) == Some(id))) {
+            continue; // it has the keyboard already; taking it again would blur the page
+        }
+        refocus(win);
+        if id > 0 {
+            ui(win, json!({ "t": "focus", "id": id }));
+        }
+    }
+}
+#[cfg(target_os = "linux")]
+wrap_task! {
+    struct Clicked { _p: () }
+    impl Task {
+        fn execute(&self) { clicked() }
+    }
+}
+
+/// Runs JS in the hidden chrome://extensions page, creating it on first use.
+fn on_host(win: i32, js: String, reply: Reply) {
+    let ready = st(|s| s.wins.get(&win).is_some_and(|w| w.host_ready)).then(|| tab(host_id(win))).flatten();
+    if let Some(b) = ready {
+        let p = json!({ "expression": js, "awaitPromise": true, "returnByValue": true, "userGesture": true });
+        return cdp(&b, "Runtime.evaluate", p, Some(Box::new(move |v| {
+            let err = v["exceptionDetails"]["exception"]["description"].as_str().map(|e| json!({ "error": e }));
+            reply(err.unwrap_or_else(|| v["result"]["value"].clone()))
+        })));
+    }
+    let first = st(|s| {
+        let Some(w) = s.wins.get_mut(&win) else { return false };
+        w.host_queue.push((js, reply));
+        w.host_queue.len() == 1
+    });
+    if first {
+        create(Role { kind: Kind::Host, win, id: host_id(win) }, "chrome://extensions/", Rect { x: OFFSCREEN, y: 0, width: 800, height: 600 });
+    }
+}
+
+fn create(role: Role, url: &str, r: Rect) {
+    let Some(w) = window(role.win) else { return };
+    let style = if matches!(role.kind, Kind::Popup | Kind::Bg) { RuntimeStyle::ALLOY } else { RuntimeStyle::CHROME };
+    let info = WindowInfo { runtime_style: style, ..Default::default() }.set_as_child(w.window_handle(), &r);
+    // our script must be registered before the page starts, so such a tab opens blank first
+    let wait = role.kind == Kind::Tab && page_script(&host_of(url)).is_some();
+    if wait {
+        st(|s| s.first_url.insert(role.id, url.into()));
+    }
+    let url = if wait { "about:blank" } else { url };
+    browser_host_create_browser(Some(&info), Some(&mut PClient::new(role)), Some(&url.into()), Some(&BrowserSettings::default()), None, None);
+}
+
+/// Shows the tabs the interface laid out, hides every other one.
+fn apply_layout(win: i32) {
+    let int = |v: &Value| v.as_f64().unwrap_or(0.0).round() as i32;
+    let rect = |v: &Value| Rc4 { x: int(&v["x"]), y: int(&v["y"]), w: int(&v["w"]), h: int(&v["h"]) };
+    let jobs: Vec<(cef::sys::cef_window_handle_t, Option<(Rc4, Vec<Rc4>)>)> = st(|s| {
+        let Some(layout) = s.wins.get(&win).map(|w| w.layout.clone()) else { return vec![] };
+        let panes = layout["panes"].as_array().cloned().unwrap_or_default();
+        let holes: Vec<(Rc4, i32)> = layout["holes"].as_array().into_iter().flatten().map(|h| (rect(h), int(&h["r"]))).collect();
+        let bgs: HashSet<i64> = s.bgs.values().map(|b| b.0).collect(); // hiding one would slow its timers down
+        s.tabs.iter_mut().filter(|(id, t)| t.win == win && !bgs.contains(id)).filter_map(|(id, t)| {
+            let want = panes.iter().find(|p| p["id"].as_i64() == Some(*id)).map(|p| (rect(p), int(&p["r"]))).filter(|(b, _)| b.w > 0 && b.h > 0).map(|(b, r)| {
+                let own = *id == popup_id(win); // the extension popup sits above the holes
+                let local: Vec<_> = holes.iter().filter(|_| !own).map(|(h, hr)| (Rc4 { x: h.x - b.x, y: h.y - b.y, ..*h }, *hr)).collect();
+                (b, native::region(b.w, b.h, r, &local))
+            });
+            if want == t.placed {
+                return None;
+            }
+            t.placed = want.clone();
+            Some((t.browser.host()?.window_handle(), want))
+        }).collect()
+    });
+    for (h, want) in jobs {
+        match want {
+            Some((b, reg)) => native::place(h, b, &reg),
+            None => native::hide(h),
+        }
+    }
+}
+
+// ---------------------------------------------------------------- page scripts (edits, Goryon)
+
+const PAGE_JS: &str = include_str!("../ui/page.js");
+const EDITOR_JS: &str = include_str!("../ui/editor.js");
+const ROOM_JS: &str = include_str!("../ui/room.js");
+const GORYON_JS: &str = include_str!("../ui/goryon-yt.js");
+const GORYON_CSS: &str = include_str!("../ui/goryon-yt.css");
+const LOGO: &[u8] = include_bytes!("../ui/goryon.webp");
+const ICON: &[u8] = include_bytes!("../ui/goryon-o.webp");
+const WORLD: &str = "prizma";
+
+fn data_url(mime: &str, bytes: &[u8]) -> String {
+    format!("data:{mime};base64,{}", us(&base64_encode(Some(bytes))))
+}
+
+fn host_of(url: &str) -> String {
+    let rest = url.split_once("://").map_or("", |(_, r)| r);
+    rest.split(['/', '?', '#']).next().unwrap_or("").rsplit('@').next().unwrap_or("").to_string()
+}
+
+fn is_youtube(host: &str) -> bool {
+    host == "youtube.com" || host.ends_with(".youtube.com")
+}
+
+/// The script a site gets before its own code runs; None (zero cost) for untouched sites.
+fn page_script(host: &str) -> Option<String> {
+    let (site, goryon) = st(|s| (s.edits.get(host).cloned(), s.goryon && is_youtube(host)));
+    if site.is_none() && !goryon {
+        return None;
+    }
+    let chat = if goryon { " || location.pathname.startsWith('/live_chat')" } else { "" }; // the chat is a frame, but gets the theme too
+    let mut js = format!("if (top === self{chat}) {{ {PAGE_JS}\nPZ.start(top === self ? {} : null);\n", site.unwrap_or(Value::Null));
+    if goryon {
+        js += &format!("(({GORYON_JS}))({}, {}, {});\n", json!(GORYON_CSS), json!(data_url("image/webp", LOGO)), json!(data_url("image/webp", ICON)));
+    }
+    Some(js + "}")
+}
+
+fn prepare_page(id: i64, url: &str, then: impl FnOnce() + 'static) {
+    let Some(b) = tab(id) else { return };
+    if let Some(old) = st(|s| s.tabs.get_mut(&id).and_then(|t| t.script.take())) {
+        cdp(&b, "Page.removeScriptToEvaluateOnNewDocument", json!({ "identifier": old }), None);
+    }
+    if let Some(js) = page_script(&host_of(url)) {
+        cdp(&b, "Page.addScriptToEvaluateOnNewDocument", json!({ "source": js, "worldName": WORLD }), Some(Box::new(move |v| {
+            st(|s| if let Some(t) = s.tabs.get_mut(&id) { t.script = v["identifier"].as_str().map(Into::into) });
+            then();
+        })));
+    }
+}
+
+/// Injects the editor into the open page, in an isolated world the page cannot reach.
+fn start_editor(id: i64) {
+    let Some(b) = tab(id) else { return };
+    let host = host_of(&b.main_frame().map(|f| us(&f.url())).unwrap_or_default());
+    let site = st(|s| s.edits.get(&host).cloned()).unwrap_or(Value::Null);
+    cdp(&b, "Runtime.enable", json!({}), None); // V8 adds bindings to new worlds only while this is on
+    cdp(&b, "Runtime.addBinding", json!({ "name": "pzSend", "executionContextName": WORLD }), None);
+    let js = format!("if (top === self) {{ {PAGE_JS}\n{EDITOR_JS}\nPZ.edit({site}); }}");
+    let b2 = b.clone();
+    cdp(&b, "Page.addScriptToEvaluateOnNewDocument", json!({ "source": js, "worldName": WORLD, "runImmediately": true }), Some(Box::new(move |v| {
+        cdp(&b2, "Page.removeScriptToEvaluateOnNewDocument", json!({ "identifier": v["identifier"] }), None);
+    })));
+}
+
+/// Starts or stops reporting from the tab a room watches together, or passes a message to it.
+fn room(id: i64, m: Value) {
+    let Some(b) = tab(id) else { return };
+    let run = |world: i64, js: String| cdp(&b, "Runtime.evaluate", json!({ "contextId": world, "expression": js, "userGesture": true }), None);
+    let now = st(|s| s.tabs.get(&id).and_then(|t| t.room.clone()));
+    match (m["a"].as_str(), now) {
+        (Some("on"), None) => {
+            cdp(&b, "Runtime.enable", json!({}), None);
+            cdp(&b, "Runtime.addBinding", json!({ "name": "pzSend", "executionContextName": WORLD }), None);
+            let js = format!("if (top === self) {{ {ROOM_JS} }}");
+            cdp(&b, "Page.addScriptToEvaluateOnNewDocument", json!({ "source": js, "worldName": WORLD, "runImmediately": true }), Some(Box::new(move |v| {
+                st(|s| if let Some(t) = s.tabs.get_mut(&id) {
+                    t.room = Some((v["identifier"].as_str().unwrap_or("").into(), t.room.as_ref().map_or(0, |r| r.1)));
+                });
+            })));
+        }
+        (Some("off"), Some((script, world))) => {
+            run(world, "globalThis.PZR?.stop()".into());
+            cdp(&b, "Page.removeScriptToEvaluateOnNewDocument", json!({ "identifier": script }), None);
+            cdp(&b, "Runtime.disable", json!({}), None);
+            st(|s| if let Some(t) = s.tabs.get_mut(&id) { t.room = None });
+        }
+        (None, Some((_, world))) if world != 0 => run(world, format!("globalThis.PZR?.on({})", m["d"])),
+        _ => {}
+    }
+}
+
+fn from_page(role: Role, msg: Value, world: i64) {
+    if role.kind != Kind::Tab {
+        return;
+    }
+    if msg["t"] == "room" {
+        if msg["d"]["k"] == "up" {
+            st(|s| if let Some(t) = s.tabs.get_mut(&role.id) { t.room = Some((t.room.take().map_or(String::new(), |r| r.0), world)) });
+        }
+        return ui(role.win, json!({ "t": "room", "id": role.id, "d": msg["d"] }));
+    }
+    if msg["t"] == "save" {
+        let Some(url) = tab(role.id).and_then(|b| b.main_frame()).map(|f| us(&f.url())) else { return };
+        let host = host_of(&url); // from the browser, never from the page
+        let (all, keep) = st(|s| {
+            if msg["site"].as_object().is_some_and(|o| !o.is_empty()) {
+                s.edits.insert(host, msg["site"].clone());
+            } else {
+                s.edits.shift_remove(&host);
+            }
+            (Value::Object(s.edits.clone()), !s.incognito)
+        });
+        if keep {
+            write_json(&profile_dir().join("edits.json"), &all);
+        }
+        prepare_page(role.id, &url, || {});
+        if msg["reopen"] == true {
+            st(|s| if let Some(t) = s.tabs.get_mut(&role.id) { t.reopen = true });
+            if let Some(b) = tab(role.id) {
+                b.reload();
+            }
+        }
+    }
+    if msg["t"] == "closed" && st(|s| s.tabs.get(&role.id).is_some_and(|t| t.room.is_none())) && let Some(b) = tab(role.id) {
+        cdp(&b, "Runtime.disable", json!({}), None);
+    }
+    ui(role.win, json!({ "t": "page", "id": role.id, "msg": msg["t"] }));
+}
+
+// ---------------------------------------------------------------- extensions
+
+/// Adds what only the manifest knows: popup, options page, icon.
+fn describe_ext(list: Value) -> Value {
+    let store = profile_dir().join("engine/Default/Extensions");
+    let mut out = vec![];
+    for e in list.as_array().into_iter().flatten() {
+        let id = e["id"].as_str().unwrap_or("");
+        let dir = e["path"].as_str().map(PathBuf::from).or_else(|| fs::read_dir(store.join(id)).ok()?.flatten().map(|d| d.path()).max());
+        let Some(dir) = dir else { continue };
+        let m = read_json(&dir.join("manifest.json"));
+        let page = |p: &Value| p.as_str().map(|p| format!("chrome-extension://{id}/{}", p.trim_start_matches('/')));
+        let icon = m["icons"].as_object().and_then(|i| i.iter().max_by_key(|(k, _)| k.parse::<u32>().ok().filter(|s| *s <= 128))).and_then(|(_, v)| v.as_str());
+        let icon = icon.and_then(|p| fs::read(dir.join(p.trim_start_matches('/'))).ok()).map(|b| data_url("image/png", &b));
+        out.push(json!({ "id": id, "name": e["name"], "enabled": e["state"] == "ENABLED", "icon": icon,
+            "popup": page(&m["action"]["default_popup"]), "options": page(&m["options_ui"]["page"]).or_else(|| page(&m["options_page"])) }));
+    }
+    json!(out)
+}
+
+fn list_ext(win: i32) {
+    let js = "chrome.developerPrivate.getExtensionsInfo().then(l => l.filter(e => e.type === 'EXTENSION').map(e => ({ id: e.id, name: e.name, state: e.state, path: e.path })))";
+    on_host(win, js.into(), Box::new(move |v| {
+        for id in v.as_array().into_iter().flatten().filter(|e| e["state"] == "ENABLED") {
+            if let Some(bg) = id["path"].as_str().and_then(|p| ext::background(Path::new(p))).filter(|b| !st(|s| s.bgs.contains_key(&b.id))) {
+                open_background(win, bg);
+            }
+        }
+        ui(win, json!({ "t": "exts", "list": describe_ext(v) }))
+    }));
+}
+
+/// Opens the background page of every enabled Firefox add-on that has none yet.
+fn start_backgrounds(win: i32) {
+    let dir = profile_dir();
+    let engine = dir.join("engine/Default");
+    let known: Vec<Value> = ["Secure Preferences", "Preferences"].iter().map(|f| read_json(&engine.join(f))["extensions"]["settings"].take()).collect();
+    for e in fs::read_dir(dir.join("ext")).into_iter().flatten().flatten() {
+        let Some(bg) = ext::background(&e.path()) else { continue };
+        let on = known.iter().any(|k| k[&bg.id].is_object() && k[&bg.id]["disable_reasons"].as_array().is_none_or(|r| r.is_empty()));
+        if on && !st(|s| s.bgs.contains_key(&bg.id)) {
+            open_background(win, bg);
+        }
+    }
+}
+
+fn open_background(win: i32, bg: ext::Background) {
+    let id = st(|s| {
+        s.next += 1;
+        let id = -1_000_000 - s.next as i64;
+        s.bgs.insert(bg.id, (id, bg.dir));
+        if bg.blocks {
+            s.starting.insert(id); // nothing loads unfiltered meanwhile
+        }
+        id
+    });
+    if bg.blocks {
+        JUDGED.store(true, Relaxed);
+        post_delayed_task(ThreadId::UI, Some(&mut Later::new(Job::Started(id))), 4000);
+    }
+    create(Role { kind: Kind::Bg, win, id }, &bg.url, Rect { x: OFFSCREEN, y: 0, width: 800, height: 600 });
+}
+
+/// Asks the blocking add-ons about a request; `answer` lets it go or stops it.
+fn judge(ask: Ask, details: Value) {
+    if st(|s| !s.starting.is_empty()) {
+        return st(|s| s.held.push((ask, details)));
+    }
+    let judges: Vec<Browser> = st(|s| s.judges.iter().filter_map(|id| s.tabs.get(id)).map(|t| t.browser.clone()).collect());
+    if judges.is_empty() {
+        return ask.cb.cont();
+    }
+    let n = st(|s| {
+        s.next += 1;
+        s.asks.insert(s.next, Ask { left: judges.len(), ..ask });
+        s.next
+    });
+    for f in judges.iter().filter_map(|b| b.main_frame()) {
+        f.execute_java_script(Some(&format!("prizmaJudge({n},{details})").as_str().into()), None, 0);
+    }
+    post_delayed_task(ThreadId::UI, Some(&mut Later::new(Job::Allow(n))), 8000); // a stuck add-on must not stop the web
+}
+
+fn answer(v: &Value) {
+    let n = v["n"].as_i64().unwrap_or(0) as i32;
+    if v["cancel"] == true {
+        if let Some(a) = st(|s| s.asks.remove(&n)) {
+            a.cb.cancel();
+        }
+        return;
+    }
+    let Some(req) = st(|s| s.asks.get(&n).map(|a| a.req.clone())) else { return };
+    if let Some(url) = v["url"].as_str() {
+        req.set_url(Some(&url.into()));
+    }
+    for (k, h) in v["headers"].as_object().into_iter().flatten() {
+        req.set_header_by_name(Some(&k.as_str().into()), Some(&h.as_str().unwrap_or("").into()), 1);
+    }
+    let done = st(|s| {
+        s.asks.get_mut(&n)?.left -= 1;
+        if s.asks[&n].left == 0 { s.asks.remove(&n) } else { None }
+    });
+    if let Some(a) = done {
+        a.cb.cont();
+    }
+}
+
+/// This add-on listens now, or did not start in time.
+fn started(id: i64) {
+    let held = st(|s| { s.starting.remove(&id); if s.starting.is_empty() { std::mem::take(&mut s.held) } else { vec![] } });
+    for (ask, d) in held {
+        judge(ask, d);
+    }
+}
+
+#[derive(Clone)]
+enum Job {
+    Judge(Request, Callback, Value),
+    Allow(i32),
+    Started(i64),
+    /// The checked installer of a new version, or what went wrong.
+    Update(i32, Result<PathBuf, String>),
+}
+wrap_task! {
+    struct Later { job: Job }
+    impl Task {
+        fn execute(&self) {
+            match self.job.clone() {
+                Job::Judge(req, cb, v) => judge(Ask { req, cb, left: 0 }, v),
+                Job::Allow(n) => if let Some(a) = st(|s| s.asks.remove(&n)) {
+                    st(|s| s.judges.clear()); // no answer in time: stop asking until it reports again
+                    a.cb.cont();
+                },
+                Job::Update(win, r) => {
+                    let error = r.as_ref().err().cloned();
+                    st(|s| s.installer = r.ok());
+                    ui(win, json!({ "t": "update", "ready": error.is_none(), "error": error }));
+                }
+                Job::Started(id) => started(id),
+            }
+        }
+    }
+}
+
+wrap_resource_request_handler! {
+    struct PResource { tab: i64, initiator: String }
+    impl ResourceRequestHandler {
+        /// Runs on the IO thread.
+        fn on_before_resource_load(&self, _b: Option<&mut Browser>, f: Option<&mut Frame>, req: Option<&mut Request>, cb: Option<&mut Callback>) -> ReturnValue {
+            let (Some(req), Some(cb)) = (req, cb) else { return ReturnValue::CONTINUE };
+            let url = us(&req.url());
+            if !url.starts_with("http") && !url.starts_with("ws") {
+                return ReturnValue::CONTINUE;
+            }
+            // Chromium's resource types by their number, in the words of the WebExtension API
+            const TYPES: [&str; 20] = ["main_frame", "sub_frame", "stylesheet", "script", "image", "font", "other", "object", "media", "script",
+                "script", "other", "image", "xmlhttprequest", "ping", "script", "csp_report", "object", "other", "main_frame"];
+            let kind = TYPES.get(req.resource_type().get_raw() as usize).copied().unwrap_or("other");
+            let head: Map<String, Value> = ["User-Agent", "Accept", "Referer", "DNT"].iter().map(|k| (k.to_string(), us(&req.header_by_name(Some(&(*k).into()))))).filter(|(_, v)| !v.is_empty()).map(|(k, v)| (k, json!(v))).collect();
+            let v = json!({ "url": url, "type": kind, "method": us(&req.method()), "tab": self.tab, "from": self.initiator,
+                "frame": f.as_ref().is_some_and(|f| f.is_main() == 0), "doc": f.map(|f| us(&f.url())), "headers": head });
+            post_task(ThreadId::UI, Some(&mut Later::new(Job::Judge(req.clone(), cb.clone(), v))));
+            ReturnValue::CONTINUE_ASYNC
+        }
+    }
+}
+
+// ---------------------------------------------------------------- updates
+
+const RELEASES: &str = "https://github.com/gerixon0405-lgtm/prizma/releases/download/";
+
+/// Only a copy put in place by the installer may replace itself.
+fn updatable() -> bool {
+    let dir = std::env::current_exe().ok().and_then(|e| e.parent().map(PathBuf::from)).unwrap_or_default();
+    if cfg!(windows) {
+        dir.join("eltavolitas.exe").exists()
+    } else {
+        std::env::var_os("HOME").is_some_and(|h| dir == Path::new(&h).join(".local/opt/prizma"))
+    }
+}
+
+/// Checks the downloaded package and returns its installer, ready to run.
+fn unpack_update(file: &Path, sha: &str) -> Result<PathBuf, String> {
+    let mut hash = sha2::Sha256::default();
+    fs::File::open(file).and_then(|mut f| std::io::copy(&mut f, &mut hash)).map_err(|e| e.to_string())?;
+    if format!("{:x}", sha2::Digest::finalize(hash)) != sha {
+        let _ = fs::remove_file(file);
+        return Err("sérült a letöltött csomag".into());
+    }
+    if cfg!(windows) {
+        return Ok(file.into());
+    }
+    let dir = PathBuf::from(std::env::var_os("HOME").ok_or("nincs HOME")?).join(".local/opt/prizma.uj");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let ok = std::process::Command::new("tar").arg("-xJf").arg(file).arg("--strip-components=1").arg("-C").arg(&dir).status().map_err(|e| e.to_string())?.success();
+    let _ = fs::remove_file(file);
+    let run = dir.join("telepites.sh");
+    if ok && run.exists() { Ok(run) } else { Err("nem sikerült kicsomagolni".into()) }
+}
+
+/// The new version's own installer waits for this process to end, then swaps the program folder.
+fn install_update(installer: PathBuf, restart: bool) {
+    let mut c = std::process::Command::new(installer);
+    c.args(if cfg!(windows) { &["/S", "/update"][..] } else { &["--update"] });
+    if restart {
+        c.arg(if cfg!(windows) { "/restart" } else { "--restart" });
+    }
+    if let Err(e) = c.stdin(std::process::Stdio::null()).spawn() {
+        eprintln!("prizma: a frissítés nem indult el: {e}");
+    }
+}
+
+fn prepare_ext(win: i32, file: &Path) {
+    let root = profile_dir().join("ext");
+    let r = fs::create_dir_all(&root).map_err(|e| e.to_string()).and_then(|_| ext::prepare(file, &root));
+    ui(win, match r {
+        Ok(v) => json!({ "t": "xpi", "ext": v }),
+        Err(e) => json!({ "t": "toast", "text": e }),
+    });
+}
+
+// ---------------------------------------------------------------- commands from the interface
+
+fn command(win: i32, m: Value) {
+    let txt = |k: &str| m[k].as_str().unwrap_or("").to_string();
+    let id = m["id"].as_i64().unwrap_or(0);
+    let browser = tab(id);
+    let host = browser.as_ref().and_then(|b| b.host());
+    match m["c"].as_str().unwrap_or("") {
+        "ready" => ready(win),
+        "open" | "popup" => {
+            let r = &m["rect"];
+            let n = |k: &str| r[k].as_f64().unwrap_or(0.0) as i32;
+            let r = Rect { x: OFFSCREEN, y: 0, width: n("w").max(50), height: n("h").max(50) };
+            if m["c"] == "open" {
+                create(Role { kind: Kind::Tab, win, id }, &txt("url"), r);
+            } else if let Some(f) = tab(popup_id(win)).and_then(|b| b.main_frame()) {
+                f.load_url(Some(&txt("url").as_str().into()));
+            } else {
+                create(Role { kind: Kind::Popup, win, id: popup_id(win) }, &txt("url"), r);
+            }
+        }
+        "layout" => {
+            st(|s| if let Some(w) = s.wins.get_mut(&win) { w.layout = m });
+            apply_layout(win);
+        }
+        "close" => if let Some(h) = host { h.close_browser(0) },
+        "load" => if let Some(f) = browser.and_then(|b| b.main_frame()) { f.load_url(Some(&txt("url").as_str().into())) },
+        "focus" => {
+            st(|s| if let Some(w) = s.wins.get_mut(&win) { w.focus = host.is_some().then_some(id) });
+            refocus(win);
+        }
+        "nav" => {
+            let (Some(b), Some(h)) = (browser, host) else { return };
+            let chrome = |c| h.execute_chrome_command(c, WindowOpenDisposition::CURRENT_TAB);
+            match m["a"].as_str().unwrap_or("") {
+                "back" => b.go_back(),
+                "forward" => b.go_forward(),
+                "reload" => b.reload(),
+                "hard" => b.reload_ignore_cache(),
+                "stop" => b.stop_load(),
+                "print" => h.print(),
+                "find" => chrome(37000),      // IDC_FIND
+                "devtools" => chrome(40004),  // IDC_DEV_TOOLS_TOGGLE
+                "source" => chrome(35002),    // IDC_VIEW_SOURCE
+                "savepage" => chrome(35004),  // IDC_SAVE_PAGE
+                "in" => h.zoom(ZoomCommand::IN),
+                "out" => h.zoom(ZoomCommand::OUT),
+                "reset" => h.zoom(ZoomCommand::RESET),
+                "mute" => h.set_audio_muted((h.is_audio_muted() == 0) as i32),
+                _ => {}
+            }
+        }
+        "shot" => if let Some(b) = browser {
+            let p = json!({ "format": "webp", "quality": 80, "optimizeForSpeed": true });
+            cdp(&b, "Page.captureScreenshot", p, Some(Box::new(move |v| ui(win, json!({ "t": "shot", "id": id, "data": v["data"] })))));
+        },
+        "edit" => start_editor(id),
+        "room" => room(id, m),
+        "friends" => ui(win, json!({ "t": "friends", "data": read_json(&profile_dir().join("friends.json")) })),
+        "win" => {
+            let Some(w) = window(win) else { return };
+            match m["a"].as_str().unwrap_or("") {
+                "min" => w.minimize(),
+                "max" => if w.is_maximized() == 1 { w.restore() } else { w.maximize() },
+                "bounds" => ui(win, bounds(&w)),
+                "full" => w.set_fullscreen((w.is_fullscreen() == 0) as i32),
+                "close" => w.close(),
+                "new" => new_window(),
+                "incognito" => spawn_self(&[format!("--prizma-profile={}", st(|s| s.profile.clone())), "--prizma-incognito".into()]),
+                _ => {}
+            }
+        }
+        "title" => if let Some(w) = window(win) { w.set_title(Some(&txt("text").as_str().into())) },
+        "save" => {
+            let key = txt("key");
+            if ["settings", "favs", "history", "session", "wallpaper", "friends"].contains(&key.as_str()) && !st(|s| s.incognito) {
+                write_json(&profile_dir().join(key + ".json"), &m["value"]);
+            }
+        }
+        "keys" => st(|s| s.keys = m["list"].as_array().into_iter().flatten().filter_map(|k| k.as_str().map(Into::into)).collect()),
+        "goryon" => {
+            let on = m["on"] == true;
+            if st(|s| std::mem::replace(&mut s.goryon, on)) == on {
+                return; // sent on every settings change; reload YouTube only when it really flips
+            }
+            let open: Vec<_> = st(|s| s.tabs.iter().map(|(id, t)| (*id, t.browser.clone())).collect());
+            for (id, b) in open {
+                let url = b.main_frame().map(|f| us(&f.url())).unwrap_or_default();
+                if is_youtube(&host_of(&url)) {
+                    prepare_page(id, &url, || {});
+                    b.reload();
+                }
+            }
+        }
+        "profiles" => ui(win, json!({ "t": "profiles", "list": profiles() })),
+        "profile" => {
+            let root = st(|s| s.root.clone());
+            let pid = slug(&txt("pid"));
+            match m["a"].as_str().unwrap_or("") {
+                "save" => {
+                    // a new profile gets a free folder name, an existing one keeps its own
+                    let base = slug(&txt("name"));
+                    let base = if base.is_empty() { "profil".into() } else { base };
+                    let pid = if !pid.is_empty() { pid } else {
+                        (0..).map(|n| if n == 0 { base.clone() } else { format!("{base}-{n}") }).find(|p| !root.join(p).exists()).unwrap()
+                    };
+                    let _ = fs::create_dir_all(root.join(&pid));
+                    write_json(&root.join(&pid).join("profile.json"), &json!({ "name": m["name"], "color": m["color"], "emoji": m["emoji"] }));
+                }
+                "open" => spawn_self(&[format!("--prizma-profile={pid}")]),
+                "delete" => {
+                    let dir = root.join(&pid);
+                    // SingletonLock is a dangling symlink while that profile runs (Linux); on Windows the rename fails
+                    let busy = pid.is_empty() || pid == st(|s| s.profile.clone()) || dir.join("engine/SingletonLock").symlink_metadata().is_ok();
+                    let gone = root.join(format!(".torolt-{pid}"));
+                    if busy || !dir.join("profile.json").exists() || fs::rename(&dir, &gone).is_err() {
+                        ui(win, json!({ "t": "toast", "text": "Ez a profil most fut, előbb zárd be az ablakát." }));
+                    } else {
+                        let _ = fs::remove_dir_all(gone);
+                    }
+                }
+                _ => {}
+            }
+            ui(win, json!({ "t": "profiles", "list": profiles() }));
+        }
+        "exts" => list_ext(win),
+        "update" => match m["a"].as_str() {
+            Some("get") => {
+                let (url, sha) = (txt("url"), txt("sha"));
+                let ui = st(|s| s.wins.get(&win).and_then(|w| w.ui.clone())).and_then(|b| b.host());
+                if let Some(h) = ui.filter(|_| updatable() && url.starts_with(RELEASES) && !url.contains("..")) {
+                    st(|s| s.update = Some((url.clone(), sha)));
+                    h.start_download(Some(&url.as_str().into()));
+                }
+            }
+            _ => {
+                st(|s| s.restart = true);
+                for w in st(|s| s.wins.values().map(|w| w.window.clone()).collect::<Vec<_>>()) {
+                    w.close();
+                }
+            }
+        },
+        "extGet" => if let Some(h) = host.or_else(|| st(|s| s.wins.get(&win).and_then(|w| w.ui.clone())).and_then(|b| b.host())) {
+            let url = txt("url");
+            if url.starts_with("https://addons.mozilla.org/") {
+                st(|s| s.xpi.insert(url.clone()));
+                h.start_download(Some(&url.as_str().into()));
+            }
+        },
+        "extFile" => if let Some(h) = st(|s| s.wins.get(&win).and_then(|w| w.ui.clone())).and_then(|b| b.host()) {
+            let mut filters = CefStringList::new();
+            filters.append("Bővítmény|.xpi;.crx;.zip");
+            h.run_file_dialog(FileDialogMode::OPEN, Some(&"Bővítmény telepítése fájlból".into()), None, Some(&mut filters), Some(&mut PickedFile::new(win)));
+        },
+        "extLoad" => {
+            let dir = PathBuf::from(txt("dir"));
+            if !dir.starts_with(profile_dir().join("ext")) {
+                return;
+            }
+            st(|s| s.load_dir = Some(txt("dir"))); // answered in PDialog
+            let js = "(async () => { const d = chrome.developerPrivate; await d.updateProfileConfiguration({ inDeveloperMode: true }); \
+                const e = await d.loadUnpacked({ failQuietly: true, populateError: true }); if (e) return { error: e.error }; \
+                const x = (await d.getExtensionsInfo()).find(x => x.path === PATH); \
+                if (x) { const back = new Promise(f => { d.onItemStateChanged.addListener(e => e.item_id === x.id && e.event_type === 'LOADED' && f()); setTimeout(f, 2000); }); \
+                    await d.updateExtensionConfiguration({ extensionId: x.id, userScriptsAccess: true }).then(() => back, () => {}); } return { ok: true }; })()";
+            let js = js.replace("PATH", &json!(dir).to_string());
+            // a reinstalled add-on gets a new background page
+            if let Some(h) = st(|s| s.bgs.get(&ext::unpacked_id(&dir)).map(|b| b.0)).and_then(tab).and_then(|b| b.host()) {
+                h.close_browser(1);
+            }
+            on_host(win, js, Box::new(move |v| {
+                let err = v["error"].as_str().map(|e| format!("Nem települt: {}", e.lines().next().unwrap_or(e)));
+                ui(win, json!({ "t": "toast", "text": err.unwrap_or("A bővítmény települt ✓".into()) }));
+                list_ext(win);
+            }));
+        }
+        "dl" => {
+            let cb = st(|s| s.downloads.get(&(id as u32)).cloned());
+            match (m["a"].as_str().unwrap_or(""), cb) {
+                ("pause", Some(c)) => c.pause(),
+                ("resume", Some(c)) => c.resume(),
+                ("cancel", Some(c)) => c.cancel(),
+                ("reveal", _) => reveal(&txt("path")),
+                _ => {}
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The user's Downloads folder.
+fn downloads() -> PathBuf {
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::{System::Com::CoTaskMemFree, UI::Shell::*};
+        let mut p: *mut u16 = std::ptr::null_mut();
+        if SHGetKnownFolderPath(&FOLDERID_Downloads, 0, std::ptr::null_mut(), &mut p) == 0 {
+            let dir = String::from_utf16_lossy(std::slice::from_raw_parts(p, (0..).take_while(|&i| *p.add(i) != 0).count()));
+            CoTaskMemFree(p.cast());
+            return dir.into();
+        }
+    }
+    #[cfg(target_os = "linux")]
+    if let Ok(o) = std::process::Command::new("xdg-user-dir").arg("DOWNLOAD").output() {
+        let dir = PathBuf::from(String::from_utf8_lossy(&o.stdout).trim());
+        if dir.is_absolute() {
+            return dir;
+        }
+    }
+    PathBuf::from(std::env::var(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap_or_default()).join("Downloads")
+}
+
+/// `name` in `dir`, numbered like "a (1).txt" when it is taken.
+fn free_name(dir: &Path, name: &str) -> PathBuf {
+    let name = Path::new(name).file_name().map(Path::new).unwrap_or(Path::new("letoltes"));
+    let part = |o: Option<&std::ffi::OsStr>| o.unwrap_or_default().to_string_lossy().to_string();
+    let (stem, ext) = (part(name.file_stem()), name.extension().map(|e| format!(".{}", part(Some(e)))).unwrap_or_default());
+    let taken = |p: &PathBuf| p.exists() || dir.join(format!("{}.crdownload", p.file_name().unwrap_or_default().to_string_lossy())).exists();
+    std::iter::once(dir.join(name)).chain((1..).map(|n| dir.join(format!("{stem} ({n}){ext}")))).find(|p| !taken(p)).unwrap()
+}
+
+fn reveal(path: &str) {
+    let p = Path::new(path);
+    if !p.exists() {
+        return;
+    }
+    let r = if cfg!(windows) {
+        std::process::Command::new("explorer").arg(format!("/select,{path}")).spawn()
+    } else {
+        std::process::Command::new("xdg-open").arg(p.parent().unwrap_or(p)).spawn()
+    };
+    if let Err(e) = r {
+        eprintln!("prizma: mappa megnyitása: {e}");
+    }
+}
+
+fn cli_url() -> Option<String> {
+    std::env::args().skip(1).find(|a| !a.starts_with('-'))
+}
+
+fn bounds(w: &Window) -> Value {
+    json!({ "t": "bounds", "max": w.is_maximized() == 1, "full": w.is_fullscreen() == 1 })
+}
+
+fn ready(win: i32) {
+    start_backgrounds(win);
+    let dir = profile_dir();
+    let (incognito, first, profile) = st(|s| {
+        if let Some(w) = s.wins.get_mut(&win) {
+            w.ready = true;
+        }
+        (s.incognito, s.wins.len() == 1, s.profile.clone())
+    });
+    let get = |k: &str| read_json(&dir.join(format!("{k}.json")));
+    ui(win, json!({
+        "t": "init", "win": win, "settings": get("settings"), "favs": get("favs"), "wallpaper": get("wallpaper"),
+        "history": if incognito { Value::Null } else { get("history") },
+        "friends": if incognito { Value::Null } else { get("friends") },
+        "updatable": updatable(), "oldExts": if incognito { vec![] } else { ext::outdated(&dir.join("ext")) },
+        "session": if incognito || !first { Value::Null } else { get("session") },
+        "profile": profile, "profiles": profiles(), "incognito": incognito, "first": first,
+        "url": if first { cli_url() } else { None }, "windows": cfg!(windows), "version": env!("CARGO_PKG_VERSION"),
+        "logo": data_url("image/webp", LOGO), "face": data_url("image/webp", ICON),
+    }));
+}
+
+fn new_window() {
+    window_create_top_level(Some(&mut PWindow::new(st(|s| { s.next += 1; s.next }))));
+}
+
+/// "ctrl+shift+t" style name of a key press.
+fn combo(e: &KeyEvent) -> Option<String> {
+    let key = match e.windows_key_code {
+        c @ (0x30..=0x39 | 0x41..=0x5a) => (c as u8 as char).to_ascii_lowercase().to_string(),
+        c @ 0x70..=0x7b => format!("f{}", c - 0x6f),
+        0x09 => "tab".into(),
+        0x1b => "escape".into(),
+        0x25 => "left".into(),
+        0x27 => "right".into(),
+        0xbc => ",".into(),
+        _ => return None,
+    };
+    let on = |bit: u32| e.modifiers & (1 << bit) != 0;
+    let mods = [(on(2) || on(7), "ctrl+"), (on(3), "alt+"), (on(1), "shift+")];
+    Some(mods.iter().filter(|m| m.0).map(|m| m.1).collect::<String>() + &key)
+}
+
+// ---------------------------------------------------------------- CEF handlers
+
+wrap_app! {
+    struct PApp;
+    impl App {
+        fn on_before_command_line_processing(&self, process_type: Option<&CefString>, cmd: Option<&mut CommandLine>) {
+            let Some(cmd) = cmd.filter(|_| s(process_type).is_empty()) else { return };
+            for k in ["no-first-run", "no-default-browser-check", "hide-crash-restore-bubble"] {
+                cmd.append_switch(Some(&k.into()));
+            }
+            // tabs are native child windows, which Wayland has no notion of
+            if cfg!(target_os = "linux") {
+                cmd.append_switch_with_value(Some(&"ozone-platform".into()), Some(&"x11".into()));
+                // with two GPUs the decoded frames can sit on the wrong one, which crashes the GPU process
+                if !st(|s| s.hwvideo) {
+                    cmd.append_switch(Some(&"disable-accelerated-video-decode".into()));
+                }
+            }
+        }
+        fn on_register_custom_schemes(&self, r: Option<&mut SchemeRegistrar>) {
+            // standard | display-isolated | secure | cors | fetch: web pages can neither open nor embed it
+            r.unwrap().add_custom_scheme(Some(&"prizma".into()), 1 | 4 | 8 | 16 | 64);
+        }
+        fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
+            Some(PProcess::new())
+        }
+    }
+}
+
+wrap_browser_process_handler! {
+    struct PProcess;
+    impl BrowserProcessHandler {
+        fn on_context_initialized(&self) {
+            register_scheme_handler_factory(Some(&"prizma".into()), None, Some(&mut Assets::new()));
+            new_window();
+        }
+        fn on_already_running_app_relaunch(&self, cmd: Option<&mut CommandLine>, _cwd: Option<&CefString>) -> i32 {
+            let mut args = CefStringList::new();
+            cmd.unwrap().arguments(Some(&mut args));
+            let win = st(|s| s.wins.keys().min().copied());
+            match (args.into_iter().next(), win) {
+                (Some(url), Some(win)) => {
+                    ui(win, json!({ "t": "open", "url": url }));
+                    if let Some(w) = window(win) { w.activate() }
+                }
+                _ => new_window(),
+            }
+            1
+        }
+    }
+}
+
+wrap_scheme_handler_factory! {
+    struct Assets;
+    impl SchemeHandlerFactory {
+        fn create(&self, _b: Option<&mut Browser>, _f: Option<&mut Frame>, _s: Option<&CefString>, req: Option<&mut Request>) -> Option<ResourceHandler> {
+            let url = us(&req?.url());
+            let (mime, body): (&str, &'static [u8]) = match url.trim_start_matches("prizma://ui/") {
+                "" => ("text/html", include_bytes!("../ui/index.html")),
+                "style.css" => ("text/css", include_bytes!("../ui/style.css")),
+                "app.js" => ("text/javascript", include_bytes!("../ui/app.js")),
+                "friends.js" => ("text/javascript", include_bytes!("../ui/friends.js")),
+                _ => return None,
+            };
+            let stream = stream_reader_create_for_data(body.as_ptr().cast_mut(), body.len())?;
+            Some(StreamResourceHandler::new_with_stream(mime.into(), stream))
+        }
+    }
+}
+
+wrap_client! {
+    struct PClient { role: Role }
+    impl Client {
+        fn life_span_handler(&self) -> Option<LifeSpanHandler> { Some(PLife::new(self.role)) }
+        fn display_handler(&self) -> Option<DisplayHandler> { Some(PDisplay::new(self.role)) }
+        fn load_handler(&self) -> Option<LoadHandler> { Some(PLoad::new(self.role)) }
+        fn keyboard_handler(&self) -> Option<KeyboardHandler> { Some(PKeys::new(self.role)) }
+        fn request_handler(&self) -> Option<RequestHandler> { Some(PRequest::new(self.role)) }
+        fn focus_handler(&self) -> Option<FocusHandler> { Some(PFocus::new(self.role)) }
+        fn download_handler(&self) -> Option<DownloadHandler> { Some(PDownload::new(self.role)) }
+        fn context_menu_handler(&self) -> Option<ContextMenuHandler> { Some(PMenu::new(self.role)) }
+        fn command_handler(&self) -> Option<CommandHandler> { Some(PCommand::new(self.role)) }
+        fn drag_handler(&self) -> Option<DragHandler> { (self.role.kind == Kind::Ui).then(|| PDrag::new(self.role)) }
+        fn dialog_handler(&self) -> Option<DialogHandler> { (self.role.kind == Kind::Host).then(|| PDialog::new(self.role)) }
+    }
+}
+
+wrap_life_span_handler! {
+    struct PLife { role: Role }
+    impl LifeSpanHandler {
+        fn on_before_popup(&self, _b: Option<&mut Browser>, _f: Option<&mut Frame>, _pid: i32, url: Option<&CefString>, _name: Option<&CefString>,
+            disposition: WindowOpenDisposition, _gesture: i32, _features: Option<&PopupFeatures>, info: Option<&mut WindowInfo>,
+            client: Option<&mut Option<Client>>, _settings: Option<&mut BrowserSettings>, _extra: Option<&mut Option<DictionaryValue>>, _nojs: Option<&mut i32>) -> i32 {
+            let Role { win, id: opener, kind } = self.role;
+            let (Some(info), Some(client)) = (info, client) else { return 0 };
+            if kind == Kind::Ui {
+                return 1;
+            }
+            if kind != Kind::Tab {
+                ui(win, json!({ "t": "open", "url": s(url) }));
+                return 1;
+            }
+            let Some(w) = window(win) else { return 1 };
+            // keep the real popup (and window.opener), but host it as one of our tabs
+            let target = s(url);
+            let id = st(|s| {
+                s.next += 1;
+                let id = s.next as i64;
+                s.popups.insert(id, json!({ "t": "popup", "id": id, "opener": opener, "url": target, "bg": disposition == WindowOpenDisposition::NEW_BACKGROUND_TAB }));
+                id
+            });
+            let near = st(|s| s.tabs.get(&opener).and_then(|t| t.placed.as_ref()).map(|p| p.0)).unwrap_or(Rc4 { x: 0, y: 0, w: 800, h: 600 });
+            *info = WindowInfo { runtime_style: RuntimeStyle::CHROME, ..Default::default() }.set_as_child(w.window_handle(), &Rect { x: OFFSCREEN, y: 0, width: near.w, height: near.h });
+            *client = Some(PClient::new(Role { kind: Kind::Tab, win, id }));
+            0
+        }
+        fn on_after_created(&self, b: Option<&mut Browser>) {
+            let (Some(b), Role { kind, win, id }) = (b, self.role) else { return };
+            st(|s| s.browsers += 1);
+            let observer = b.host().and_then(|h| h.add_dev_tools_message_observer(Some(&mut PObserver::new(self.role))));
+            if kind == Kind::Ui {
+                st(|s| {
+                    s.ui_observers.extend(observer);
+                    if let Some(w) = s.wins.get_mut(&win) { w.ui = Some(b.clone()) }
+                });
+                return cdp(b, "Runtime.addBinding", json!({ "name": "native" }), None);
+            }
+            st(|s| s.tabs.insert(id, Tab { win, browser: b.clone(), _observer: observer, script: None, placed: UNPLACED, reopen: false, room: None }));
+            if kind == Kind::Tab {
+                cdp(b, "Page.enable", json!({}), None);
+                if let Some(url) = st(|s| s.first_url.get(&id).cloned())
+                    && let Some(f) = b.main_frame() {
+                    prepare_page(id, &url.clone(), move || f.load_url(Some(&url.as_str().into())));
+                }
+                if let Some(ev) = st(|s| s.popups.remove(&id)) {
+                    prepare_page(id, ev["url"].as_str().unwrap_or(""), || {});
+                    ui(win, ev);
+                }
+                ui(win, json!({ "t": "created", "id": id }));
+            } else if kind == Kind::Popup && let Some(h) = b.host() {
+                h.set_auto_resize_enabled(1, Some(&Size { width: 25, height: 25 }), Some(&Size { width: 800, height: 600 }));
+            }
+            apply_layout(win);
+        }
+        fn do_close(&self, _b: Option<&mut Browser>) -> i32 {
+            0
+        }
+        fn on_before_close(&self, _b: Option<&mut Browser>) {
+            let Role { kind, win, id } = self.role;
+            let left = st(|s| {
+                s.browsers -= 1;
+                if kind != Kind::Ui { s.tabs.remove(&id); }
+                if kind == Kind::Bg {
+                    s.bgs.retain(|_, b| b.0 != id);
+                    s.judges.retain(|j| *j != id);
+                    JUDGED.store(!s.judges.is_empty() || !s.starting.is_empty(), Relaxed);
+                }
+                if let (Kind::Ui, Some(w)) = (kind, s.wins.get_mut(&win)) { w.ui = None }
+                s.browsers
+            });
+            if kind == Kind::Tab {
+                ui(win, json!({ "t": "closed", "id": id }));
+            }
+            if kind == Kind::Bg && st(|s| s.wins.get(&win).is_some_and(|w| !w.closing)) {
+                list_ext(win); // opens it again if the add-on is still on
+            }
+            finish_close(win);
+            if left == 0 && st(|s| s.wins.is_empty()) {
+                quit_message_loop();
+            }
+        }
+    }
+}
+
+/// Second half of closing a window: its tabs are gone, now the window itself may go.
+fn finish_close(win: i32) {
+    let w = st(|s| (!s.tabs.values().any(|t| t.win == win)).then(|| s.wins.get(&win).filter(|w| w.closing).map(|w| w.window.clone())).flatten());
+    if let Some(w) = w {
+        w.close();
+    }
+}
+
+wrap_dev_tools_message_observer! {
+    struct PObserver { role: Role }
+    impl DevToolsMessageObserver {
+        fn on_dev_tools_message(&self, _b: Option<&mut Browser>, msg: Option<&[u8]>) -> i32 {
+            let Some(mut v) = msg.and_then(|m| serde_json::from_slice::<Value>(m).ok()) else { return 1 };
+            if let Some(id) = v["id"].as_i64() {
+                if let Some(cb) = st(|s| s.replies.remove(&(id as i32))) {
+                    cb(v["result"].take());
+                }
+            } else if v["method"] == "Runtime.bindingCalled"
+                && let Some(m) = v["params"]["payload"].as_str().and_then(|p| serde_json::from_str::<Value>(p).ok()) {
+                match (self.role.kind, v["params"]["name"].as_str()) {
+                    (Kind::Ui, Some("native")) => command(self.role.win, m),
+                    (_, Some("pzSend")) => from_page(self.role, m, v["params"]["executionContextId"].as_i64().unwrap_or(0)),
+                    (Kind::Bg, Some("prizmaAnswer")) if m["listen"] == true => {
+                        if let Some(dir) = st(|s| {
+                            if !s.judges.contains(&self.role.id) { s.judges.push(self.role.id) }
+                            s.bgs.values().find(|b| b.0 == self.role.id).map(|b| b.1.clone())
+                        }) {
+                            let _ = fs::write(dir.join(ext::BLOCKS_FILE), "");
+                        }
+                        JUDGED.store(true, Relaxed);
+                        started(self.role.id);
+                    }
+                    // the add-on was reloaded or switched off, which leaves its page without the extension API
+                    (Kind::Bg, Some("prizmaAnswer")) if m["gone"] == true => if let Some(h) = tab(self.role.id).and_then(|b| b.host()) { h.close_browser(1) },
+                    (Kind::Bg, Some("prizmaAnswer")) => answer(&m),
+                    _ => {}
+                }
+            }
+            1
+        }
+    }
+}
+
+wrap_display_handler! {
+    struct PDisplay { role: Role }
+    impl DisplayHandler {
+        fn on_address_change(&self, b: Option<&mut Browser>, f: Option<&mut Frame>, url: Option<&CefString>) {
+            if let (Kind::Bg, Some(b)) = (self.role.kind, &b) {
+                return cdp(b, "Runtime.addBinding", json!({ "name": "prizmaAnswer" }), None); // earlier it would be lost with the first process
+            }
+            if self.role.kind == Kind::Tab && f.is_some_and(|f| f.is_main() == 1) {
+                if st(|s| s.first_url.contains_key(&self.role.id)) {
+                    if s(url) == "about:blank" {
+                        return;
+                    }
+                    st(|s| s.first_url.remove(&self.role.id));
+                    b.inspect(|b| cdp(b, "Page.resetNavigationHistory", json!({}), None)); // no Back to the blank page
+                }
+                ui(self.role.win, json!({ "t": "tab", "id": self.role.id, "url": s(url) }));
+            }
+        }
+        fn on_title_change(&self, _b: Option<&mut Browser>, title: Option<&CefString>) {
+            if self.role.kind == Kind::Tab {
+                ui(self.role.win, json!({ "t": "tab", "id": self.role.id, "title": s(title) }));
+            }
+        }
+        fn on_favicon_urlchange(&self, _b: Option<&mut Browser>, urls: Option<&mut CefStringList>) {
+            if self.role.kind == Kind::Tab {
+                let first = urls.and_then(first_of);
+                ui(self.role.win, json!({ "t": "tab", "id": self.role.id, "icon": first }));
+            }
+        }
+        fn on_fullscreen_mode_change(&self, _b: Option<&mut Browser>, on: i32) {
+            if self.role.kind == Kind::Tab {
+                if let Some(w) = window(self.role.win) { w.set_fullscreen(on) }
+                ui(self.role.win, json!({ "t": "fullscreen", "id": self.role.id, "on": on == 1 }));
+            }
+        }
+        fn on_auto_resize(&self, _b: Option<&mut Browser>, size: Option<&Size>) -> i32 {
+            if let (Kind::Popup, Some(z)) = (self.role.kind, size) {
+                ui(self.role.win, json!({ "t": "popsize", "w": z.width, "h": z.height }));
+            }
+            1
+        }
+        fn on_console_message(&self, _b: Option<&mut Browser>, _l: LogSeverity, msg: Option<&CefString>, src: Option<&CefString>, line: i32) -> i32 {
+            if self.role.kind == Kind::Ui {
+                eprintln!("[ui] {} ({}:{line})", s(msg), s(src));
+            }
+            0
+        }
+    }
+}
+
+wrap_load_handler! {
+    struct PLoad { role: Role }
+    impl LoadHandler {
+        fn on_loading_state_change(&self, b: Option<&mut Browser>, loading: i32, back: i32, fwd: i32) {
+            let Role { kind, win, id } = self.role;
+            // Chromium shows a new browser on its own after creation: hide it again if it is not laid out
+            st(|s| if let Some(t) = s.tabs.get_mut(&id).filter(|t| t.placed.is_none()) { t.placed = UNPLACED });
+            apply_layout(win);
+            if kind == Kind::Tab {
+                let muted = b.and_then(|b| b.host()).is_some_and(|h| h.is_audio_muted() == 1);
+                ui(win, json!({ "t": "tab", "id": id, "loading": loading == 1, "back": back == 1, "fwd": fwd == 1, "muted": muted }));
+                if loading == 0 && st(|s| s.tabs.get_mut(&id).is_some_and(|t| std::mem::take(&mut t.reopen))) {
+                    start_editor(id);
+                }
+            } else if kind == Kind::Host && loading == 0 {
+                let queued = st(|s| s.wins.get_mut(&win).map(|w| { w.host_ready = true; std::mem::take(&mut w.host_queue) }));
+                for (js, reply) in queued.unwrap_or_default() {
+                    on_host(win, js, reply);
+                }
+            }
+        }
+    }
+}
+
+wrap_keyboard_handler! {
+    struct PKeys { role: Role }
+    impl KeyboardHandler {
+        fn on_pre_key_event(&self, _b: Option<&mut Browser>, e: Option<&KeyEvent>, _os: NativeEvent, _shortcut: Option<&mut i32>) -> i32 {
+            let Some(e) = e else { return 0 };
+            let down = e.type_ == KeyEventType::RAWKEYDOWN;
+            if let Some(k) = combo(e).filter(|k| down && st(|s| s.keys.contains(k))) {
+                ui(self.role.win, json!({ "t": "key", "k": k }));
+                return 1;
+            }
+            // X11 sends keys to the page under the pointer even when the UI is being typed into: pass them on
+            let owner = st(|s| s.wins.get(&self.role.win).filter(|w| cfg!(target_os = "linux") && w.focus.is_none()).and_then(|w| w.ui.clone()));
+            let Some(b) = owner.filter(|_| self.role.kind != Kind::Ui) else { return 0 };
+            if let Some(h) = b.host() {
+                h.send_key_event(Some(e));
+            }
+            // Ctrl and Alt combinations type nothing
+            if down && e.character >= 32 && e.modifiers & 0b1100 == 0 {
+                cdp(&b, "Input.insertText", json!({ "text": String::from_utf16_lossy(&[e.character]) }), None);
+            }
+            1
+        }
+    }
+}
+
+wrap_request_handler! {
+    struct PRequest { role: Role }
+    impl RequestHandler {
+        fn on_before_browse(&self, _b: Option<&mut Browser>, f: Option<&mut Frame>, req: Option<&mut Request>, _gesture: i32, _redirect: i32) -> i32 {
+            let main = f.is_some_and(|f| f.is_main() == 1);
+            let url = req.map(|r| us(&r.url())).unwrap_or_default();
+            if self.role.kind == Kind::Ui {
+                return !url.starts_with("prizma://ui/") as i32; // the interface never leaves its own page
+            }
+            if main && self.role.kind == Kind::Tab {
+                prepare_page(self.role.id, &url, || {});
+            }
+            0
+        }
+        fn resource_request_handler(&self, _b: Option<&mut Browser>, _f: Option<&mut Frame>, _r: Option<&mut Request>, _nav: i32, _dl: i32, from: Option<&CefString>, _d: Option<&mut i32>) -> Option<ResourceRequestHandler> {
+            (self.role.kind == Kind::Tab && JUDGED.load(Relaxed)).then(|| PResource::new(self.role.id, s(from)))
+        }
+        fn on_open_urlfrom_tab(&self, _b: Option<&mut Browser>, _f: Option<&mut Frame>, url: Option<&CefString>, d: WindowOpenDisposition, _gesture: i32) -> i32 {
+            if d == WindowOpenDisposition::CURRENT_TAB {
+                return 0;
+            }
+            ui(self.role.win, json!({ "t": "open", "url": s(url), "bg": d == WindowOpenDisposition::NEW_BACKGROUND_TAB, "opener": self.role.id }));
+            1
+        }
+        fn on_render_process_terminated(&self, _b: Option<&mut Browser>, _st: TerminationStatus, _code: i32, _text: Option<&CefString>) {
+            if self.role.kind == Kind::Tab {
+                ui(self.role.win, json!({ "t": "toast", "text": "Az oldal összeomlott, töltsd be újra." }));
+            }
+        }
+    }
+}
+
+wrap_focus_handler! {
+    struct PFocus { role: Role }
+    impl FocusHandler {
+        fn on_got_focus(&self, _b: Option<&mut Browser>) {
+            // on X11 hovering is enough to get here, see `native::on_click`
+            if cfg!(windows) && matches!(self.role.kind, Kind::Tab | Kind::Popup) {
+                st(|s| if let Some(w) = s.wins.get_mut(&self.role.win) { w.focus = Some(self.role.id) });
+                if self.role.kind == Kind::Tab {
+                    ui(self.role.win, json!({ "t": "focus", "id": self.role.id }));
+                }
+            }
+        }
+        fn on_set_focus(&self, _b: Option<&mut Browser>, source: FocusSource) -> i32 {
+            // background tabs and the hidden host page must not grab focus while loading
+            (self.role.kind != Kind::Ui && source == FocusSource::NAVIGATION) as i32
+        }
+    }
+}
+
+wrap_download_handler! {
+    struct PDownload { role: Role }
+    impl DownloadHandler {
+        fn can_download(&self, _b: Option<&mut Browser>, _url: Option<&CefString>, _method: Option<&CefString>) -> i32 {
+            1 // the C++ default; the Rust binding's default would refuse every download
+        }
+        fn on_before_download(&self, _b: Option<&mut Browser>, item: Option<&mut DownloadItem>, name: Option<&CefString>, cb: Option<&mut BeforeDownloadCallback>) -> i32 {
+            let (Some(item), Some(cb)) = (item, cb) else { return 0 };
+            // naming the target ourselves also keeps Chromium's own download bubble away
+            let update = st(|s| s.update.as_ref().is_some_and(|u| u.0 == us(&item.original_url())));
+            let p = if update {
+                let dir = st(|s| s.root.join("frissites"));
+                let _ = fs::create_dir_all(&dir);
+                dir.join(if cfg!(windows) { "PrizmaSetup.exe" } else { "prizma.tar.xz" })
+            } else if st(|s| s.xpi.contains(&us(&item.original_url()))) {
+                std::env::temp_dir().join(format!("prizma-{}-{}.xpi", std::process::id(), item.id()))
+            } else {
+                free_name(&downloads(), &s(name))
+            };
+            cb.cont(Some(&p.to_string_lossy().as_ref().into()), st(|s| std::mem::take(&mut s.save_as)) as i32);
+            1
+        }
+        fn on_download_updated(&self, _b: Option<&mut Browser>, item: Option<&mut DownloadItem>, cb: Option<&mut DownloadItemCallback>) {
+            let (Some(d), Some(cb)) = (item, cb) else { return };
+            let (id, done, dead) = (d.id(), d.is_complete() == 1, d.is_canceled() == 1 || d.is_interrupted() == 1);
+            let path = us(&d.full_path());
+            if path.contains("Webstore Downloads") { return } // an extension on its way to the installer, not the user's download
+            st(|s| if done || dead { s.downloads.remove(&id); } else { s.downloads.insert(id, cb.clone()); });
+            let win = self.role.win;
+            if let Some((_, sha)) = st(|s| s.update.clone()).filter(|u| u.0 == us(&d.original_url())) {
+                ui(win, json!({ "t": "update", "pct": d.percent_complete(), "error": if dead { Some("megszakadt a letöltés") } else { None } }));
+                if done || dead { st(|s| s.update = None) }
+                if done {
+                    std::thread::spawn(move || {
+                        let r = unpack_update(Path::new(&path), &sha);
+                        post_task(ThreadId::UI, Some(&mut Later::new(Job::Update(win, r))));
+                    });
+                }
+                return;
+            }
+            if st(|s| s.xpi.contains(&us(&d.original_url()))) {
+                if done {
+                    st(|s| s.xpi.remove(&us(&d.original_url())));
+                    prepare_ext(self.role.win, Path::new(&path));
+                    let _ = fs::remove_file(&path);
+                } else if dead {
+                    ui(self.role.win, json!({ "t": "toast", "text": "A kiegészítő letöltése nem sikerült." }));
+                }
+                return;
+            }
+            let name = Path::new(&path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| us(&d.suggested_file_name()));
+            ui(self.role.win, json!({ "t": "dl", "id": id, "name": name, "path": path, "pct": d.percent_complete(), "got": d.received_bytes(),
+                "total": d.total_bytes(), "speed": d.current_speed(), "done": done, "dead": dead, "paused": d.is_paused() == 1 }));
+        }
+    }
+}
+
+const MENU_EDIT: i32 = 26501;
+const MENU_SIDE: i32 = 26502;
+const MENU_NEWTAB: i32 = 26503;
+
+wrap_context_menu_handler! {
+    struct PMenu { role: Role }
+    impl ContextMenuHandler {
+        fn on_before_context_menu(&self, _b: Option<&mut Browser>, _f: Option<&mut Frame>, params: Option<&mut ContextMenuParams>, menu: Option<&mut MenuModel>) {
+            let (Some(p), Some(menu)) = (params, menu) else { return };
+            if self.role.kind != Kind::Tab {
+                if self.role.kind == Kind::Ui && p.is_editable() == 0 { menu.clear(); }
+                return;
+            }
+            if us(&p.link_url()).is_empty() {
+                menu.add_separator();
+                menu.add_item(MENU_EDIT, Some(&"✨ Oldal átszabása (Edit mód)".into()));
+                return;
+            }
+            // Chromium's own versions would open a stock Chromium window
+            while let Some(i) = (0..menu.count()).find(|i| (50100..=50102).contains(&menu.command_id_at(*i))) {
+                menu.remove_at(i);
+            }
+            menu.insert_item_at(0, MENU_NEWTAB, Some(&"Megnyitás új lapon".into()));
+            menu.insert_item_at(1, MENU_SIDE, Some(&"Megnyitás oldalt".into()));
+        }
+        fn on_context_menu_command(&self, _b: Option<&mut Browser>, _f: Option<&mut Frame>, params: Option<&mut ContextMenuParams>, cmd: i32, _flags: EventFlags) -> i32 {
+            let url = params.map(|p| us(&p.link_url())).unwrap_or_default();
+            let (win, id) = (self.role.win, self.role.id);
+            match cmd {
+                MENU_EDIT => start_editor(id),
+                50103 | 50120 => { // Chromium's "Save link/image as…"
+                    st(|s| s.save_as = true);
+                    return 0;
+                }
+                MENU_SIDE => ui(win, json!({ "t": "open", "url": url, "side": true })),
+                MENU_NEWTAB => ui(win, json!({ "t": "open", "url": url, "bg": true, "opener": id })),
+                _ => return 0,
+            }
+            1
+        }
+    }
+}
+
+wrap_command_handler! {
+    struct PCommand { role: Role }
+    impl CommandHandler {
+        fn on_chrome_command(&self, _b: Option<&mut Browser>, cmd: i32, _d: WindowOpenDisposition) -> i32 {
+            // IDC_NEW_WINDOW, IDC_NEW_INCOGNITO_WINDOW, IDC_NEW_TAB would open stock Chromium windows
+            let a = match cmd { 34000 => "window", 34001 => "incognito", 34014 => "tab", _ => return 0 };
+            ui(self.role.win, json!({ "t": "do", "a": a }));
+            1
+        }
+    }
+}
+
+wrap_drag_handler! {
+    struct PDrag { role: Role }
+    impl DragHandler {
+        fn on_draggable_regions_changed(&self, _b: Option<&mut Browser>, _f: Option<&mut Frame>, regions: Option<&[DraggableRegion]>) {
+            if let Some(w) = window(self.role.win) {
+                w.set_draggable_regions(regions);
+            }
+        }
+    }
+}
+
+wrap_dialog_handler! {
+    struct PDialog { role: Role }
+    impl DialogHandler {
+        /// Answers the "Load unpacked" folder picker with the add-on just approved in the interface.
+        fn on_file_dialog(&self, _b: Option<&mut Browser>, _m: FileDialogMode, _t: Option<&CefString>, _p: Option<&CefString>, _f: Option<&mut CefStringList>,
+            _e: Option<&mut CefStringList>, _d: Option<&mut CefStringList>, cb: Option<&mut FileDialogCallback>) -> i32 {
+            let (Some(dir), Some(cb)) = (st(|s| s.load_dir.take()), cb) else { return 0 };
+            let mut l = CefStringList::new();
+            l.append(&dir);
+            cb.cont(Some(&mut l));
+            1
+        }
+    }
+}
+
+wrap_run_file_dialog_callback! {
+    struct PickedFile { win: i32 }
+    impl RunFileDialogCallback {
+        fn on_file_dialog_dismissed(&self, files: Option<&mut CefStringList>) {
+            if let Some(f) = files.and_then(first_of) {
+                prepare_ext(self.win, Path::new(&f));
+            }
+        }
+    }
+}
+
+wrap_browser_view_delegate! {
+    struct UiView { x: i32 }
+    impl ViewDelegate {}
+    impl BrowserViewDelegate {
+        fn browser_runtime_style(&self) -> RuntimeStyle { RuntimeStyle::ALLOY }
+    }
+}
+
+wrap_window_delegate! {
+    struct PWindow { win: i32 }
+    impl ViewDelegate {
+        fn minimum_size(&self, _v: Option<&mut View>) -> Size { Size { width: 480, height: 360 } }
+    }
+    impl PanelDelegate {}
+    impl WindowDelegate {
+        fn window_runtime_style(&self) -> RuntimeStyle { RuntimeStyle::ALLOY }
+        fn is_frameless(&self, _w: Option<&mut Window>) -> i32 { 1 }
+        // true by default in C++, but the Rust binding's default would pin the window to its first size
+        fn can_resize(&self, _w: Option<&mut Window>) -> i32 { 1 }
+        fn can_maximize(&self, _w: Option<&mut Window>) -> i32 { 1 }
+        fn can_minimize(&self, _w: Option<&mut Window>) -> i32 { 1 }
+        fn initial_bounds(&self, _w: Option<&mut Window>) -> Rect {
+            let v = read_json(&profile_dir().join("window.json"));
+            let n = |k: &str, d: i64| v[k].as_i64().unwrap_or(d) as i32;
+            Rect { x: n("x", 80), y: n("y", 60), width: n("w", 1360).max(480), height: n("h", 860).max(360) }
+        }
+        fn initial_show_state(&self, _w: Option<&mut Window>) -> ShowState {
+            if read_json(&profile_dir().join("window.json"))["max"] == true { ShowState::MAXIMIZED } else { ShowState::NORMAL }
+        }
+        fn linux_window_properties(&self, _w: Option<&mut Window>, p: Option<&mut LinuxWindowProperties>) -> i32 {
+            let Some(p) = p else { return 0 };
+            for f in [&mut p.wayland_app_id, &mut p.wm_class_class, &mut p.wm_class_name] { *f = "prizma".into(); }
+            1
+        }
+        fn on_window_created(&self, w: Option<&mut Window>) {
+            let Some(w) = w else { return };
+            st(|s| s.wins.insert(self.win, Win { window: w.clone(), ui: None, ready: false, closing: false, layout: Value::Null, host_ready: false, host_queue: vec![], focus: None }));
+            let role = Role { kind: Kind::Ui, win: self.win, id: 0 };
+            let settings = BrowserSettings { background_color: 0xff0b0d1a, ..Default::default() };
+            let v = browser_view_create(Some(&mut PClient::new(role)), Some(&"prizma://ui/".into()), Some(&settings), None, None, Some(&mut UiView::new(0)));
+            if let Some(v) = v {
+                w.add_child_view(Some(&mut View::from(&v)));
+            }
+            w.set_title(Some(&"Prizma".into()));
+            if let Some(mut icon) = image_create() {
+                icon.add_png(1.0, Some(include_bytes!("../ui/icon.png")));
+                w.set_window_icon(Some(&mut icon));
+                w.set_window_app_icon(Some(&mut icon));
+            }
+            #[cfg(target_os = "linux")]
+            native::watch(w.window_handle());
+            w.show();
+        }
+        fn on_window_activation_changed(&self, _w: Option<&mut Window>, active: i32) {
+            if active == 1 {
+                refocus(self.win); // the window manager only knows about the outer window
+            }
+        }
+        fn on_window_bounds_changed(&self, w: Option<&mut Window>, _b: Option<&Rect>) {
+            if let Some(w) = w {
+                ui(self.win, bounds(w));
+            }
+        }
+        fn can_close(&self, w: Option<&mut Window>) -> i32 {
+            let Some(w) = w else { return 1 };
+            let first = st(|s| s.wins.get_mut(&self.win).is_some_and(|w| !std::mem::replace(&mut w.closing, true)));
+            if first && !st(|s| s.incognito) {
+                let (r, max) = (w.bounds_in_screen(), w.is_maximized() == 1);
+                let mut v = read_json(&profile_dir().join("window.json"));
+                if max { v["max"] = json!(true) } else { v = json!({ "x": r.x, "y": r.y, "w": r.width, "h": r.height, "max": max }) }
+                write_json(&profile_dir().join("window.json"), &v);
+            }
+            let tabs: Vec<_> = st(|s| s.tabs.values().filter(|t| t.win == self.win).map(|t| t.browser.clone()).collect());
+            if !tabs.is_empty() {
+                if first { tabs.iter().filter_map(|b| b.host()).for_each(|h| h.close_browser(1)); }
+                return 0;
+            }
+            st(|s| s.wins.get(&self.win).and_then(|w| w.ui.clone())).and_then(|b| b.host()).map_or(1, |h| h.try_close_browser())
+        }
+        fn on_window_destroyed(&self, _w: Option<&mut Window>) {
+            let left = st(|s| { s.wins.remove(&self.win); (s.wins.len(), s.browsers) });
+            if let Some(other) = st(|s| s.wins.keys().min().copied()) {
+                start_backgrounds(other); // this window may have hosted them
+            }
+            if left == (0, 0) {
+                quit_message_loop();
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- entry points
+
+#[cfg(target_os = "linux")]
+type NativeEvent<'a> = Option<&'a mut sys::XEvent>;
+#[cfg(windows)]
+type NativeEvent<'a> = Option<&'a mut sys::MSG>;
+
+/// Runs the browser, or one of its child processes. `sandbox` comes from the Windows bootstrap.
+pub fn run(sandbox: *mut c_void) -> i32 {
+    let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
+    let args = Args::new();
+    let mut app = PApp::new();
+    let code = execute_process(Some(args.as_main_args()), Some(&mut app), sandbox.cast());
+    if code >= 0 {
+        return code;
+    }
+
+    let root = base_dir();
+    let arg = |k: &str| std::env::args().find_map(|a| a.strip_prefix(k).map(String::from));
+    let incognito = std::env::args().any(|a| a == "--prizma-incognito");
+    // on Linux Chromium takes its language from here, not from `Settings::locale`; no other thread runs yet
+    unsafe { std::env::set_var("LANGUAGE", "hu") };
+    let last = fs::read_to_string(root.join("last")).unwrap_or_default();
+    let mut profile = slug(&arg("--prizma-profile=").unwrap_or(last));
+    if profile.is_empty() || !root.join(&profile).join("profile.json").exists() {
+        profile = "alap".into();
+    }
+    let _ = fs::remove_file(root.join("frissites/PrizmaSetup.exe")); // of the last update; it could not delete itself
+    let dir = root.join(&profile);
+    if let Err(e) = fs::create_dir_all(&dir) {
+        eprintln!("prizma: {} nem hozható létre: {e}", dir.display());
+        return 1;
+    }
+    if !dir.join("profile.json").exists() {
+        write_json(&dir.join("profile.json"), &json!({ "name": "Alap", "color": "#7c9cff", "emoji": "💎" }));
+    }
+    if !incognito {
+        let _ = fs::write(root.join("last"), &profile);
+    }
+    let settings = read_json(&dir.join("settings.json"));
+    st(|s| {
+        (s.root, s.profile, s.incognito) = (root, profile, incognito);
+        s.edits = read_json(&dir.join("edits.json")).as_object().cloned().unwrap_or_default();
+        s.goryon = settings["theme"] == "goryon";
+        s.hwvideo = settings["hwvideo"] == true;
+    });
+
+    // incognito: no cache path means Chromium keeps everything in memory
+    let engine = if incognito { std::env::temp_dir().join(format!("prizma-privat-{}", std::process::id())) } else { dir.join("engine") };
+    let path = |p: PathBuf| CefString::from(p.to_string_lossy().as_ref());
+    let settings = Settings {
+        root_cache_path: path(engine.clone()),
+        cache_path: if incognito { "".into() } else { path(engine.join("Default")) },
+        locale: "hu".into(),
+        accept_language_list: "hu-HU,hu,en-US,en".into(),
+        background_color: 0xffffffff,
+        log_severity: LogSeverity::ERROR,
+        log_file: path(engine.join("prizma.log")),
+        ..Default::default()
+    };
+    if initialize(Some(args.as_main_args()), Some(&settings), Some(&mut app), sandbox.cast()) != 1 {
+        return get_exit_code(); // also the normal path when this profile already runs and took over
+    }
+    native::init(); // after CEF, which installs a handler of its own
+    #[cfg(target_os = "linux")]
+    native::on_click(|| { post_task(ThreadId::UI, Some(&mut Clicked::new(()))); });
+    run_message_loop();
+    let last = STATE.with(|s| s.take()); // drop every browser reference before shutdown
+    let (installer, restart) = (last.installer.clone(), last.restart);
+    drop(last);
+    shutdown();
+    if let Some(i) = installer {
+        install_update(i, restart);
+    }
+    if incognito {
+        let _ = fs::remove_dir_all(engine);
+    }
+    0
+}
+
+/// Called by CEF's bootstrap.exe (shipped as prizma.exe), which sets up the sandbox first.
+#[cfg(windows)]
+#[unsafe(no_mangle)]
+pub extern "C" fn RunWinMain(_inst: *mut c_void, _cmd: *const u16, _show: i32, sandbox: *mut c_void, _version: *mut c_void) -> i32 {
+    run(sandbox)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn download_names() {
+        let d = std::env::temp_dir().join(format!("prizma-teszt-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        assert_eq!(free_name(&d, "a.txt"), d.join("a.txt"));
+        fs::write(d.join("a.txt"), "").unwrap();
+        assert_eq!(free_name(&d, "a.txt"), d.join("a (1).txt"));
+        assert_eq!(free_name(&d, "../../b"), d.join("b"));
+        assert_eq!(free_name(&d, ".."), d.join("letoltes"));
+        fs::remove_dir_all(d).unwrap();
+    }
+    #[test]
+    fn hosts_and_slugs() {
+        assert_eq!(host_of("https://a@www.youtube.com/watch?v=1"), "www.youtube.com");
+        assert_eq!(host_of("https://evil.hu/?x=https://youtube.com"), "evil.hu");
+        assert_eq!(host_of("about:blank"), "");
+        assert!(is_youtube("www.youtube.com") && !is_youtube("notyoutube.com"));
+        assert_eq!(slug("../Őrült Üveg/.."), "orult-uveg");
+    }
+}

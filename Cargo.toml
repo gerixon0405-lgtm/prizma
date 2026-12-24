@@ -1,0 +1,26 @@
+[package]
+name = "prizma"
+version = "1.1.0"
+edition = "2024"
+description = "Liquid glass böngésző Chromium motorral"
+
+# Windows runs the cdylib through CEF's sandbox bootstrap.exe, Linux uses the binary.
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+cef = { version = "158.1.1", default-features = false, features = ["sandbox"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libloading = "0.8"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_System_Com"] }
+
+[profile.release]
+lto = "thin"
+strip = true
+panic = "abort"

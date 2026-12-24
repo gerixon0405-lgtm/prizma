@@ -1,0 +1,58 @@
+html, html[dark], html[darker-dark-theme], ytd-app {
+  --yt-sys-color-baseline--base-background: #41ff00 !important; --yt-sys-color-baseline--raised-background: #ff0 !important; --yt-sys-color-baseline--surface-container: #ff0 !important; --yt-sys-color-baseline--menu-background: #ff0 !important;
+  --yt-sys-color-baseline--inverted-background: #8d0f12 !important; --yt-sys-color-baseline--inverted-background-hover: #b3161a !important; --yt-sys-color-baseline--additive-background: #6be00e !important; --yt-sys-color-baseline--button-chip-background-hover: #8bf72c !important; --yt-sys-color-baseline--mono-tonal-hover: #8bf72c !important; --yt-sys-color-baseline--mono-filled-hover: #b3161a !important;
+  --yt-sys-color-baseline--outline: #111 !important; --yt-sys-color-baseline--outline-opaque: #111 !important; --yt-sys-color-baseline--text-primary: #111 !important; --yt-sys-color-baseline--text-secondary: #1f3d05 !important; --yt-sys-color-baseline--text-disabled: #55702f !important; --yt-sys-color-baseline--text-primary-inverse: #fff !important; --yt-sys-color-baseline--wordmark-text: #111 !important;
+  --yt-sys-color-baseline--call-to-action: #8d0f12 !important; --yt-sys-color-baseline--call-to-action-hover: #b3161a !important; --yt-sys-color-baseline--suggested-action: #6be00e !important; --yt-sys-color-baseline--touch-response: #111 !important; --yt-sys-color-baseline--red-indicator: #8d0f12 !important; --yt-sys-color-baseline--brand-red-contrast: #8d0f12 !important; --yt-sys-color-baseline--frosted-glass-desktop: #ff0 !important; --yt-sys-color-baseline--frosted-glass-mobile: #ff0 !important;
+  --gf: "Comic Neue", "Comic Sans MS", "Chalkboard SE", "Comic Relief", "Baloo 2", system-ui, sans-serif; --wob: 17px 13px 19px 12px / 13px 18px 12px 17px;
+}
+html, body, ytd-app { background: #41ff00 url("%SPLAT%") center / cover fixed !important; }
+ytd-app :is(#page-manager, ytd-browse, ytd-search, ytd-watch-flexy, ytd-two-column-browse-results-renderer, #chips-wrapper, #header, #content.ytd-app, ytd-search-header-renderer, ytd-feed-filter-chip-bar-renderer) { background-color: transparent; }
+ytd-feed-filter-chip-bar-renderer #chips-wrapper { background: none !important; }
+ytd-app, ytd-popup-container, ytd-app :is(yt-formatted-string, yt-attributed-string, span, a, h1, h2, h3, button, input, #video-title) { font-family: var(--gf) !important; }
+
+/* top bar */
+#masthead-container ytd-masthead, #background.ytd-masthead { background: #ff0 !important; }
+ytd-masthead { border-bottom: 4px solid #111; box-shadow: 0 5px 0 #1115; }
+ytd-logo > *, #country-code.ytd-topbar-logo-renderer, ytd-yoodle-renderer { display: none !important; }
+ytd-logo, ytd-topbar-logo-renderer ytd-logo { display: block !important; width: 148px !important; height: 50px !important; background: url("%LOGO%") center / contain no-repeat !important; transition: transform .25s cubic-bezier(.3, 1.8, .5, 1); }
+ytd-topbar-logo-renderer { width: auto !important; } ytd-topbar-logo-renderer a#logo { padding: 0 0 0 10px !important; } ytd-topbar-logo-renderer:hover ytd-logo { transform: rotate(-4deg) scale(1.13); animation: gory-shake .45s; }
+.ytSearchboxComponentInputBox { background: #fff !important; border: 3px solid #111 !important; border-right: 0 !important; border-radius: 19px 0 0 16px !important; box-shadow: none !important; } .ytSearchboxComponentInput { color: #111 !important; font-weight: 700 !important; }
+.ytSearchboxComponentSearchButton { background: #6be00e radial-gradient(circle, #1a4a00 1.4px, transparent 1.9px) 3px 5px / 15px 13px !important; border: 3px solid #111 !important; border-radius: 0 18px 14px 0 !important; } .ytSearchboxComponentSearchButton:hover { background-color: #8bf72c !important; }
+.ytSearchboxComponentSuggestionsContainer { background: #ff0 !important; border: 3px solid #111; border-radius: 16px !important; }
+
+/* side bars */
+ytd-mini-guide-renderer, ytd-guide-renderer, tp-yt-app-drawer #contentContainer, #guide-content, #guide-inner-content, #header.ytd-app { background: #ff0 !important; } ytd-mini-guide-renderer { border-right: 4px solid #111; }
+ytd-mini-guide-entry-renderer { background: transparent !important; border-radius: 14px; } :is(ytd-mini-guide-entry-renderer, ytd-guide-entry-renderer):hover { background: #6be00e !important; border-radius: var(--wob) !important; } ytd-guide-entry-renderer[active] { background: #6be00e !important; box-shadow: inset 0 0 0 2.5px #111; border-radius: var(--wob) !important; }
+
+/* chips and buttons */
+.ytChipShapeChip { background: #ff0 !important; color: #111 !important; box-shadow: inset 0 0 0 2.5px #111; border-radius: var(--wob) !important; font-weight: 700 !important; } .ytChipShapeChip:hover { background: #6be00e !important; } .ytChipShapeChip.ytChipShapeActive { background: #8d0f12 !important; color: #fff !important; }
+.ytSpecButtonShapeNextHost:is(.ytSpecButtonShapeNextTonal, .ytSpecButtonShapeNextFilled, .ytSpecButtonShapeNextOutline), .yt-spec-button-shape-next:is(.yt-spec-button-shape-next--tonal, .yt-spec-button-shape-next--filled, .yt-spec-button-shape-next--outline) { box-shadow: inset 0 0 0 2.5px #111, 3px 3px 0 #1118; border-color: #111 !important; font-weight: 800 !important; }
+:is(#subscribe-button, #subscribe-button-shape, yt-subscribe-button-view-model, ytd-subscribe-button-renderer) button { background: #8d0f12 !important; color: #fff !important; box-shadow: 0 0 0 3px #111, 4px 5px 0 2px #1118 !important; border-radius: var(--wob) !important; }
+:is(#subscribe-button, yt-subscribe-button-view-model) button:hover { background: #d31b20 !important; animation: gory-shake .4s; } :is(#subscribe-button, yt-subscribe-button-view-model) button * { color: #fff !important; }
+
+/* cards */
+ytd-rich-item-renderer > :is(#content, yt-lockup-view-model), ytd-search :is(ytd-video-renderer, ytd-channel-renderer, ytd-playlist-renderer, ytd-radio-renderer, ytd-item-section-renderer yt-lockup-view-model), :is(#related, #secondary) :is(ytd-compact-video-renderer, yt-lockup-view-model), ytd-grid-video-renderer, ytd-browse ytd-video-renderer, ytd-playlist-video-renderer, ytd-comment-thread-renderer, ytd-watch-metadata, ytd-comments-header-renderer, ytd-playlist-panel-renderer #container, yt-page-header-renderer .ytPageHeaderViewModelHost, ytd-feed-nudge-renderer #contents, ytm-shorts-lockup-view-model {
+  background: #ff0 !important; border: 3px solid #111 !important; border-radius: 22px 17px 25px 15px / 16px 24px 17px 23px !important; box-shadow: 5px 6px 0 #1118 !important; padding: 10px !important; box-sizing: border-box; transition: transform .22s cubic-bezier(.3, 1.8, .5, 1), box-shadow .22s;
+}
+ytd-comment-thread-renderer, ytd-comments-header-renderer { padding: 14px !important; margin-bottom: 16px !important; } ytd-playlist-panel-renderer #container { padding: 0 !important; overflow: hidden; }
+:is(ytd-rich-item-renderer > :is(#content, yt-lockup-view-model), ytd-search ytd-video-renderer, #related yt-lockup-view-model, ytm-shorts-lockup-view-model):hover { transform: rotate(-.7deg) translate(-2px, -3px); box-shadow: 9px 11px 0 #1118 !important; }
+:is(ytd-thumbnail, yt-thumbnail-view-model, .ytThumbnailViewModelHost, ytd-playlist-thumbnail) :is(a#thumbnail, .ytThumbnailViewModelImage), ytd-thumbnail a.ytd-thumbnail { outline: 3px solid #111; outline-offset: -1px; } ytd-rich-metadata-renderer, ytd-watch-metadata #description { background: #6be00e !important; box-shadow: inset 0 0 0 2.5px #111; }
+#video-title, h3 a, h3 span, h1 { font-weight: 800 !important; } yt-img-shadow#avatar, #avatar-link yt-img-shadow, yt-img-shadow.ytd-video-owner-renderer, .ytSpecAvatarShapeAvatarSizeMedium { box-shadow: 0 0 0 2.5px #111; }
+tp-yt-paper-dialog, ytd-menu-popup-renderer, ytd-multi-page-menu-renderer, yt-sheet-view-model { background: #ff0 !important; border: 3px solid #111 !important; border-radius: 20px 15px 22px 14px !important; }
+yt-page-navigation-progress #progress { background: #8d0f12 !important; } ytd-app ::selection { background: #8d0f12; color: #fff; } html { scrollbar-color: #111 #6be00e; }
+
+/* player */
+#movie_player { font-family: var(--gf) !important; } ytd-watch-flexy:not([fullscreen]) #ytd-player { outline: 4px solid #111; box-shadow: 7px 8px 0 4px #1118; }
+.ytp-play-progress, .ytp-swatch-background-color { background: repeating-linear-gradient(115deg, #41ff00 0 9px, #ff0 9px 18px) !important; } .ytp-swatch-color { color: #41ff00 !important; }
+.ytp-scrubber-button { width: 24px !important; height: 24px !important; margin: -6px 0 0 -6px; border-radius: 50% !important; border: 3px solid #111; box-sizing: border-box; background: radial-gradient(circle at 62% 45%, #111 25%, #fff 29%) !important; } .ytp-scrubber-button * { display: none !important; }
+.ytp-large-play-button { background: url("%ICON%") center / contain no-repeat !important; width: 110px !important; height: 110px !important; margin: -55px 0 0 -55px !important; } .ytp-large-play-button > * { display: none !important; } .ytp-large-play-button:hover { animation: gory-shake .45s; }
+.ytp-volume-slider-handle, .ytp-volume-slider-handle::before { background: #41ff00 !important; }
+@keyframes gory-shake { 20% { rotate: -6deg; } 45% { rotate: 6deg; } 70% { rotate: -3deg; } }
+:is(#metadata-line, #metadata, ytd-video-meta-block, ytd-channel-name, .metadata-snippet-text, .ytContentMetadataViewModelMetadataRow, ytd-video-owner-renderer, #description-text) :is(span, a, yt-formatted-string, .yt-core-attributed-string), .metadata-snippet-text { color: #1f3d05 !important; font-weight: 600; }
+ytd-masthead #end a :is(div, span, yt-icon), ytd-masthead #end yt-button-shape a { color: #111 !important; font-family: var(--gf) !important; }
+yt-live-chat-app, yt-live-chat-renderer, yt-live-chat-app * { --yt-live-chat-background-color: #ff0 !important; --yt-live-chat-header-background-color: #6be00e !important; --yt-live-chat-action-panel-background-color: #ff0 !important; --yt-live-chat-primary-text-color: #111 !important; --yt-live-chat-secondary-text-color: #1f3d05 !important; --yt-live-chat-vem-background-color: #6be00e !important; --yt-live-chat-secondary-background-color: #ff0 !important; }
+yt-live-chat-app, yt-live-chat-app #contents, yt-live-chat-header-renderer { font-family: var(--gf) !important; } yt-live-chat-renderer { background: #ff0 !important; } #chat.ytd-watch-flexy { border: 3px solid #111 !important; border-radius: 22px 17px 25px 15px !important; overflow: hidden; box-shadow: 5px 6px 0 #1118; }
+#movie_player { background: #111 !important; } ytd-app a:is(.yt-core-attributed-string__link, .ytAttributedStringLink, .yt-simple-endpoint.yt-formatted-string) { color: #8d0f12 !important; font-weight: 700; }
+.ytSpecButtonShapeNextFilled, .yt-spec-button-shape-next--filled { background: #8d0f12 !important; color: #fff !important; } :is(.ytSpecButtonShapeNextFilled, .yt-spec-button-shape-next--filled) * { color: #fff !important; }
+yt-tab-group-shape { background: #ff0 !important; border: 3px solid #111; border-radius: var(--wob); padding: 0 14px !important; } yt-tab-shape * { color: #111 !important; font-weight: 700 !important; }
+#content-wrapper.ytd-feed-nudge-renderer { background: #ff0 !important; border: 3px solid #111; border-radius: 20px !important; }
