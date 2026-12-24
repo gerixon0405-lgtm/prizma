@@ -132,6 +132,7 @@ body:not([data-tabs=top]) #winctl { top: calc(var(--gap) + 6px); }
 
 #stage { display: flex; min-width: 0; min-height: 0; }
 .pane { position: relative; flex: 1 1 0; min-width: 0; border-radius: var(--page); background: center/100% 100% no-repeat; overflow: hidden; }
+.moving .pane { background-position: 0 0; background-size: cover; } /* the still under a moving edge */
 .web .pane.live { box-shadow: 0 8px 34px rgb(0 0 0 / .3); }
 #side { flex: 0 0 var(--sidew, 38%); } [data-dock=left] #stage { flex-direction: row-reverse; }
 #split { flex: 0 0 var(--gap); min-width: 6px; cursor: col-resize; border-radius: 9px; transition: background .2s; } #split:hover { background: rgb(var(--glass) / .3); }

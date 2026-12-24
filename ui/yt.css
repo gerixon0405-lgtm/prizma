@@ -18,7 +18,7 @@ yt-page-navigation-progress #progress { background: var(--pz-accent) !important;
 
 /* top bar, side bars */
 #masthead-container ytd-masthead, #background.ytd-masthead { background: transparent !important; border: 0 !important; }
-#masthead-container::before { content: ""; position: absolute; inset: 4px 12px 0 8px; height: 52px; border-radius: var(--pz-round); background: var(--pz-card); backdrop-filter: var(--pz-frost); box-shadow: var(--pz-rim), 0 8px 26px rgb(0 0 0 / .2); }
+#masthead-container::before { content: ""; position: absolute; z-index: -1; /* the profile picture has no layer of its own */ inset: 4px 12px 0 8px; height: 52px; border-radius: var(--pz-round); background: var(--pz-card); backdrop-filter: var(--pz-frost); box-shadow: var(--pz-rim), 0 8px 26px rgb(0 0 0 / .2); }
 ytd-watch-flexy[fullscreen] ~ #masthead-container::before, ytd-app[fullscreen] #masthead-container::before { display: none; }
 .ytSearchboxComponentInputBox { background: rgb(var(--pz-shade) / .5) !important; border: 1px solid var(--pz-line) !important; border-right: 0 !important; box-shadow: none !important; transition: background .2s; } .ytSearchboxComponentHost:focus-within .ytSearchboxComponentInputBox { background: rgb(var(--pz-shade) / .72) !important; border-color: var(--pz-accent) !important; }
 .ytSearchboxComponentSearchButton { background: rgb(var(--pz-glass) / .16) !important; border: 1px solid var(--pz-line) !important; }

@@ -10,6 +10,7 @@
 
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches, E = (t, css, ...k) => { const e = document.createElement(t); e.style.cssText = css; e.append(...k); return e; };
   function ready() {
+    if (!document.querySelector('ytd-app')) return document.adoptedStyleSheets = document.adoptedStyleSheets.filter(s => s !== sheet); // see yt.js
     const fav = () => { for (const l of document.querySelectorAll('link[rel~=icon]')) if (l.href !== icon) l.href = icon; }; fav(); new MutationObserver(fav).observe(document.head, { childList: true });
     const host = E('pz-goryon', 'all:initial;position:fixed;left:0;top:0;z-index:2147483000'), root = host.attachShadow({ mode: 'closed' }); document.documentElement.append(host);
     // the screaming O watches the pointer from the corner

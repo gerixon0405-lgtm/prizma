@@ -80,7 +80,7 @@ const SCHEMA = [
   ['Animációk', 'anim', [
     { k: 'anim', n: 'Stílus', d: 'spring', a: 'anim', opts: { spring: 'Folyékony', slide: 'Csúszó', fade: 'Áttűnő', none: 'Nincs' } }, { k: 'speed', n: 'Sebesség', d: 1, v: '--speed', min: .3, max: 3, step: .1, u: '×' }, { k: 'motion', n: 'Mozgó háttér', d: true, a: 'motion' }]],
   ['Kezdőlap', 'home', [
-    { k: 'clock', n: 'Óra', d: true }, { k: 'hello', n: 'Köszöntés', d: true }, { k: 'name', n: 'Hogyan szólítsalak?', d: '', type: 'text', ph: 'Név vagy becenév' }, { k: 'finder', n: 'Kereső', d: true }, { k: 'tiles', n: 'Kedvencek csempéi', d: true }, { k: 'tile', n: 'Csempék mérete', d: 92, v: '--tile', min: 64, max: 150, u: 'px' }, { k: 'startup', n: 'Indításkor', d: 'restore', opts: { restore: 'Előző lapok', start: 'Kezdőlap', url: 'Megadott oldal' } }, { k: 'homeUrl', n: 'Megadott oldal', d: '', type: 'text', ph: 'https://…' }]],
+    { k: 'clock', n: 'Óra', d: true }, { k: 'hello', n: 'Köszöntés', d: true }, { k: 'name', n: 'Hogyan szólítsalak?', d: '', type: 'text', ph: 'Név vagy becenév' }, { k: 'finder', n: 'Kereső', d: true }, { k: 'tiles', n: 'Kedvencek csempéi', d: true }, { k: 'tile', n: 'Csempék mérete', d: 92, v: '--tile', min: 64, max: 150, u: 'px' }, { k: 'startup', n: 'Indításkor', d: 'start', opts: { start: 'Üres oldal', tabs: 'Előző lapok', url: 'Megadott oldal' } }, { k: 'homeUrl', n: 'Megadott oldal', d: '', type: 'text', ph: 'https://…' }]],
   ['Keresés', 'search', [{ k: 'engine', n: 'Keresőmotor', d: 'google', opts: Object.fromEntries(Object.entries(ENGINES).map(([k, v]) => [k, v[0]])) }, { k: 'engineUrl', n: 'Saját kereső címe', d: '', type: 'text', s: 'A %s helyére kerül a keresett szöveg', ph: 'https://pelda.hu/?q=%s' }, { k: 'remember', n: 'Előzmények a címsor javaslataihoz', d: true }]],
   ['Billentyűk', 'key', [{ k: 'keys', n: '', d: {}, type: 'keys', tall: 1 }]],
   ['Barátok', 'friends', [{ type: 'friends', tall: 1 }]],
@@ -167,7 +167,7 @@ function sendLayout() {
   // offsets, not client rects: the opening animation scales them
   const box = e => new DOMRect(e.offsetLeft, e.offsetTop, e.offsetWidth, e.offsetHeight);
   const holes = $$('.pop:not(.hold)').map(p => ({ r: 30 * k, ...px(box(p), 14) })).concat($$('.toast').map(t => ({ r: 22 * k, ...px(t.getBoundingClientRect()) })));
-  const msg = { panes, holes }, j = JSON.stringify(msg); if (j !== last) { last = j; send('layout', msg); if (S.set.yt) lookSoon(); }
+  const msg = { panes: placed = held?.panes || panes, holes: held && !held.bare ? [{ x: 0, y: 0, w: innerWidth * k, h: innerHeight * k, r: 0 }] : holes }, j = JSON.stringify(msg); if (j !== last) { last = j; send('layout', msg); if (S.set.yt) lookSoon(); }
 }
 // X11 tells the new size before the new state, and a window that opens maximized is ready before this page
 let settle; const askBounds = () => { clearTimeout(settle); settle = setTimeout(() => send('win', { a: 'bounds' }), 200); }; addEventListener('resize', askBounds); askBounds();
@@ -176,11 +176,11 @@ new ResizeObserver(layout).observe($('#main')); new ResizeObserver(layout).obser
 let still = null;
 function freeze() {
   if (still && Date.now() - still.at < 400) return still.done;
-  const left = new Set([cur(), tabOf(S.side)].filter(t => t?.live).map(t => t.id)), my = still = { at: Date.now(), left };
-  my.done = left.size ? new Promise(f => { my.ok = f; setTimeout(f, 300); }) : Promise.resolve(); for (const id of left) send('shot', { id });
+  const left = new Set([cur(), tabOf(S.side)].filter(t => t?.live).map(t => t.id)), my = still = { at: Date.now(), left, size: {} };
+  my.all = left.size ? new Promise(f => my.ok = f) : Promise.resolve(); my.done = Promise.race([my.all, new Promise(f => setTimeout(f, 300))]); for (const id of left) send('shot', { id });
   setTimeout(thaw, 800); return my.done;
 }
-const thaw = () => { if (!popped()) for (const p of $$('.pane')) p.style.backgroundImage = ''; };
+const thaw = () => { if (!popped() && !held) for (const p of $$('.pane')) p.style.backgroundImage = ''; };
 
 // ---------------------------------------------------------------- tabs
 function drawTab(t) {
@@ -270,11 +270,23 @@ function dock(id) {
   $('#side').hidden = false; wake(tabOf(id)); drawTabs(); drawPanes();
 }
 const toggleSide = () => { if (S.side) { S.side = 0; drawTabs(); drawPanes(); } else if (cur().kind === 'web') { const id = S.active; newTab(); dock(id); } else sideMenu($('[data-b=split]') || $('#toolbar')); };
-$('#split').onpointerdown = e => {
-  const s = $('#split'), st = $('#stage').getBoundingClientRect(); s.setPointerCapture(e.pointerId);
-  s.onpointermove = m => { const x = (m.clientX - st.x) / st.width, w = S.set.dock === 'left' ? x : 1 - x; document.documentElement.style.setProperty('--sidew', Math.min(.8, Math.max(.15, w)) * 100 + '%'); layout(); };
-  s.onpointerup = () => { s.onpointermove = null; };
-};
+/** An edge of the page that can be dragged. No page keeps up with that: a still stands in for it until it is painted at its new size. */
+let held = null, placed = [];
+const drawn = ms => Promise.race([still.all, new Promise(f => setTimeout(f, ms))]);
+function edge(el, start) {
+  el.onpointerdown = e => {
+    const [move, end] = start(e), my = { bare: held ? held.bare : true }; let covered; el.setPointerCapture(e.pointerId); freeze();
+    const cover = async () => { held = my; my.panes = placed; freeze(); await drawn(700); if (held !== my) return; my.bare = false; document.body.classList.add('moving'); sendLayout(); };
+    el.onpointermove = m => { covered ||= cover(); move(m); };
+    el.onlostpointercapture = async () => {
+      el.onpointermove = el.onlostpointercapture = null; if (!covered) return; end?.(); await covered; if (held !== my) return;
+      my.panes = null; sendLayout(); look();
+      for (let i = 0; i < 4; i++) { still = null; freeze(); const { size } = still; await drawn(500); if (held !== my) return; if (placed.every(p => Math.abs(size[p.id] - p.w) < 3)) break; }
+      held = null; sendLayout(); setTimeout(() => { if (held) return; document.body.classList.remove('moving'); thaw(); }, 120);
+    };
+  };
+}
+edge($('#split'), () => { const st = $('#stage').getBoundingClientRect(); return [m => { const x = (m.clientX - st.x) / st.width, w = S.set.dock === 'left' ? x : 1 - x; document.documentElement.style.setProperty('--sidew', Math.min(.8, Math.max(.15, w)) * 100 + '%'); }]; });
 
 /** Pointer-drag reordering; calls done(from, to). */
 function sortable(box, sel, done) {
@@ -293,11 +305,10 @@ function sortable(box, sel, done) {
 }
 sortable($('#tabs'), '.tab', (a, b) => { S.tabs.splice(b, 0, ...S.tabs.splice(a, 1)); drawTabs(); });
 // tabs on the side: their strip can be made wider or narrower by its edge
-$('#grip').onpointerdown = e => {
-  const g = $('#grip'), w0 = S.set.tabw, sign = S.set.tabs === 'right' ? -1 : 1; let w = w0; g.setPointerCapture(e.pointerId);
-  g.onpointermove = m => { w = Math.round(Math.min(340, Math.max(90, w0 + sign * (m.clientX - e.clientX)))); document.documentElement.style.setProperty('--tabw', w + 'px'); layout(); };
-  g.onpointerup = () => { g.onpointermove = g.onpointerup = null; if (w !== w0) setOpt('tabw', w); };
-};
+edge($('#grip'), e => {
+  const w0 = S.set.tabw, sign = S.set.tabs === 'right' ? -1 : 1; let w = w0;
+  return [m => { w = Math.round(Math.min(340, Math.max(90, w0 + sign * (m.clientX - e.clientX)))); document.documentElement.style.setProperty('--tabw', w + 'px'); }, () => { if (w !== w0) setOpt('tabw', w); }];
+});
 
 // ---------------------------------------------------------------- toolbar, omnibox, rail
 const omni = h('input', { placeholder: 'Keresés vagy webcím', spellcheck: false, 'aria-label': 'Címsor', autocomplete: 'off' });
@@ -508,7 +519,7 @@ function control(i) {
   return '';
 }
 /** Keeps only known settings of the right type, so a bad import cannot break the interface. */
-const clean = o => { const r = { ...structuredClone(DEF), unlocked: !!o?.unlocked }; for (const k in DEF) if (o && typeof o[k] === typeof DEF[k] && Array.isArray(o[k]) === Array.isArray(DEF[k]) && o[k] !== null) r[k] = o[k]; for (const b in BUTTONS) if (!r.bar.includes(b)) r.bar.splice(r.bar.indexOf('profile'), 0, b); if (r.theme === 'goryon' && !r.unlocked) r.theme = 'aurora'; return r; };
+const clean = o => { const r = { ...structuredClone(DEF), unlocked: !!o?.unlocked }; for (const k in DEF) if (o && typeof o[k] === typeof DEF[k] && Array.isArray(o[k]) === Array.isArray(DEF[k]) && o[k] !== null) r[k] = o[k]; if (r.startup === 'restore') r.startup = 'start'; /* the default until 1.2 */ for (const b in BUTTONS) if (!r.bar.includes(b)) r.bar.splice(r.bar.indexOf('profile'), 0, b); if (r.theme === 'goryon' && !r.unlocked) r.theme = 'aurora'; return r; };
 function record(btn, a) {
   const k = $('kbd', btn); k.classList.add('rec'); k.textContent = 'Nyomd le…'; send('keys', { list: [] });
   const f = e => { e.preventDefault(); e.stopPropagation(); if (['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return; removeEventListener('keydown', f, true); const base = e.code.replace(/^(Key|Digit)/, '').replace(/^Arrow/, '').replace('Comma', ',').toLowerCase(), mods = (e.ctrlKey ? 'ctrl+' : '') + (e.altKey ? 'alt+' : '') + (e.shiftKey ? 'shift+' : ''); if (base !== 'escape') { if (e.ctrlKey && e.altKey) toast('A Ctrl + Alt az AltGr-rel ütközne'); else if (!/^([a-z0-9,]|f\d+|tab|left|right)$/.test(base) || (!mods && !/^f\d/.test(base))) toast('Kell hozzá Ctrl vagy Alt, vagy egy F-billentyű'); else { const c = mods + base; for (const o in ACT) if (o !== a && (S.set.keys[o] ?? ACT[o][1]) === c) S.set.keys[o] = ''; S.set.keys[a] = c; persist(); } } syncKeys(); redrawSettings(); };
@@ -540,7 +551,7 @@ const ON = {
     $('#plus').append(icon('plus')); $('#plus').onclick = () => newTab(); const wc = (a, i, t) => h('button', { title: t, onclick: () => send('win', { a }) }, icon(i)); $('#winctl').append(wc('min', 'min', 'Kis méret'), wc('max', 'max', 'Teljes méret'), wc('close', 'stop', 'Bezárás'));
     $('#tabbar').ondblclick = e => e.target.closest('.tab,button') || send('win', { a: 'max' });
     apply(); const old = m.session?.tabs || []; let on;
-    if (S.set.startup === 'restore' && !m.incognito) for (const t of old) { const n = newTab(t.url, { ...t, lazy: true }); if (t.on) on = n.id; }
+    if (S.set.startup === 'tabs' && !m.incognito) for (const t of old) { const n = newTab(t.url, { ...t, lazy: true }); if (t.on) on = n.id; } else if (!m.incognito) S.closed = old.map((t, at) => ({ ...t, at })); // the last ones come back like any closed tab
     if (m.url) newTab(toUrl(m.url)); else if (S.tabs.length) activate(on || S.tabs[0].id); else if (S.set.startup === 'url' && S.set.homeUrl && !m.incognito) newTab(toUrl(S.set.homeUrl)); else newTab();
     friendsStart(m.friends); if (S.first) { setTimeout(updateCheck, 8e3); setInterval(updateCheck, 6 * 36e5); setTimeout(oldExts, 1500, m.oldExts); } setTimeout(send, 2500, 'exts');
   },
@@ -559,7 +570,7 @@ const ON = {
   focus() { if (POP.kind !== 'xpi') closePops(); omni.blur(); document.activeElement?.blur?.(); },
   async shot(m) {
     const my = still, i = new Image(); if (!my?.left.has(m.id)) return;
-    if (m.data) { i.src = 'data:image/webp;base64,' + m.data; await i.decode().catch(() => {}); if (m.id === S.active || m.id === S.side) $(m.id === S.side ? '#side' : '#main').style.backgroundImage = `url(${i.src}), linear-gradient(#fff, #fff)`; } // white: pages without a background are transparent here
+    if (m.data) { i.src = 'data:image/webp;base64,' + m.data; await i.decode().catch(() => {}); my.size[m.id] = i.width; if (m.id === S.active || m.id === S.side) $(m.id === S.side ? '#side' : '#main').style.backgroundImage = `url(${i.src}), linear-gradient(#fff, #fff)`; } // white: pages without a background are transparent here
     my.left.delete(m.id); if (!my.left.size) requestAnimationFrame(() => requestAnimationFrame(my.ok)); // painted by then
   },
   key(m) { if (m.k === 'escape') return closePops(); if (m.k === 'f5') return nav('reload'); if (/^ctrl\+\d$/.test(m.k)) { const n = +m.k[5], l = S.tabs; const t = n === 9 ? l.at(-1) : l[n - 1]; return t && activate(t.id); } const a = Object.keys(ACT).find(a => (S.set.keys[a] ?? ACT[a][1]) === m.k); if (a) ACT[a][2](); },
@@ -585,4 +596,4 @@ const ON = {
   page(m) { const t = tabOf(m.id); if (!t || m.msg === 'save') return; t.editing = m.msg === 'opened'; drawOmni(); },
 };
 window.P = { on(m) { ON[m.t]?.(m); } };
-const boot = setInterval(() => { if (window.native) { clearInterval(boot); send('ready'); } }, 4);
+addEventListener('DOMContentLoaded', () => { const boot = setInterval(() => { if (window.native) { clearInterval(boot); send('ready'); } }, 4); }); // friends.js has to be there

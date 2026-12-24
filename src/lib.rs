@@ -30,6 +30,8 @@ enum Kind {
     Popup,
     /// The background page of a Firefox add-on, never shown.
     Bg,
+    /// A window Chromium opens by itself: the developer tools, or one asked for by an add-on, whose page moves into one of our tabs.
+    Stray,
 }
 
 #[derive(Clone, Copy)]
@@ -64,6 +66,8 @@ struct Tab {
     script: Option<String>,
     placed: Option<(Rc4, Vec<Rc4>)>,
     /// Open the editor again once the page has reloaded.
+    /// Counts the scripts asked for, see `prepare_page`.
+    turn: u32,
     reopen: bool,
     /// The common tab of a room: its registered script, and the world it runs in once the page is there.
     room: Option<(String, i64)>,
@@ -360,6 +364,7 @@ fn apply_layout(win: i32) {
 const PAGE_JS: &str = include_str!("../ui/page.js");
 const EDITOR_JS: &str = include_str!("../ui/editor.js");
 const ROOM_JS: &str = include_str!("../ui/room.js");
+const BASE_JS: &str = include_str!("../ui/base.js");
 const YT_JS: &str = include_str!("../ui/yt.js");
 const YT_CSS: &str = include_str!("../ui/yt.css");
 const GORYON_JS: &str = include_str!("../ui/goryon-yt.js");
@@ -367,6 +372,8 @@ const GORYON_CSS: &str = include_str!("../ui/goryon-yt.css");
 const LOGO: &[u8] = include_bytes!("../ui/goryon.webp");
 const ICON: &[u8] = include_bytes!("../ui/goryon-o.webp");
 const WORLD: &str = "prizma";
+/// YouTube asks "are you sure?" about every link when signed out. Whoever clicked it on YouTube is sure; its warning about harmful sites has another button and stays.
+const LEAVE_YT: &str = "if (/^https:\\/\\/([a-z]+\\.)?youtube\\.com\\//.test(document.referrer)) { const a = document.querySelector('#invalid-token-redirect-goto-site-button'); if (a) location.replace(a.href); }";
 
 fn data_url(mime: &str, bytes: &[u8]) -> String {
     format!("data:{mime};base64,{}", us(&base64_encode(Some(bytes))))
@@ -388,7 +395,8 @@ fn page_script(id: i64, host: &str) -> Option<String> {
         return None;
     }
     let chat = if !look.is_null() { " || location.pathname.startsWith('/live_chat')" } else { "" }; // the chat is a frame, but gets the theme too
-    let mut js = format!("if (top === self{chat}) {{ {PAGE_JS}\nPZ.start(top === self ? {} : null);\n", site.unwrap_or(Value::Null));
+    // the host: a redirect can be faster than the removal of the script made for the page before
+    let mut js = format!("if (location.host === {} && (top === self{chat})) {{ {PAGE_JS}\nPZ.start(top === self ? {} : null);\n", json!(host), site.unwrap_or(Value::Null));
     if !look.is_null() {
         js += &format!("(({YT_JS}))({}, {look}, {id});\n", json!(YT_CSS));
     }
@@ -400,18 +408,25 @@ fn page_script(id: i64, host: &str) -> Option<String> {
 
 fn prepare_page(id: i64, url: &str, then: impl FnOnce() + 'static) {
     let Some(b) = tab(id) else { return };
-    if let Some(old) = st(|s| s.tabs.get_mut(&id).and_then(|t| t.script.take())) {
-        cdp(&b, "Page.removeScriptToEvaluateOnNewDocument", json!({ "identifier": old }), None);
-    }
-    if let Some(js) = page_script(id, &host_of(url)) {
-        cdp(&b, "Page.addScriptToEvaluateOnNewDocument", json!({ "source": js, "worldName": WORLD }), Some(Box::new(move |v| {
-            st(|s| if let Some(t) = s.tabs.get_mut(&id) { t.script = v["identifier"].as_str().map(Into::into) });
-            then();
-        })));
-    }
+    let remove = |b: &Browser, script: Option<String>| if let Some(i) = script {
+        cdp(b, "Page.removeScriptToEvaluateOnNewDocument", json!({ "identifier": i }), None);
+    };
+    let (old, turn) = st(|s| s.tabs.get_mut(&id).map(|t| { t.turn += 1; (t.script.take(), t.turn) })).unwrap_or_default();
+    remove(&b, old);
+    let host = host_of(url);
+    // YouTube loads itself anew at every click when it is not as dark or light as the system: show it the look's own mode as the system's
+    let dark = st(|s| s.look["dark"].as_bool()).filter(|_| is_youtube(&host));
+    let features: Vec<_> = dark.iter().map(|d| json!({ "name": "prefers-color-scheme", "value": if *d { "dark" } else { "light" } })).collect();
+    cdp(&b, "Emulation.setEmulatedMedia", json!({ "features": features }), None);
+    let Some(js) = page_script(id, &host) else { return then() };
+    cdp(&b.clone(), "Page.addScriptToEvaluateOnNewDocument", json!({ "source": js, "worldName": WORLD }), Some(Box::new(move |v| {
+        let mut new = v["identifier"].as_str().map(String::from);
+        st(|s| if let Some(t) = s.tabs.get_mut(&id) && t.turn == turn { t.script = new.take() });
+        remove(&b, new); // another one was asked for meanwhile
+        then();
+    })));
 }
 
-/// Injects the editor into the open page, in an isolated world the page cannot reach.
 /// Runs a script once, now, in the page and its frames.
 fn run_now(b: &Browser, js: String) {
     let b2 = b.clone();
@@ -420,6 +435,7 @@ fn run_now(b: &Browser, js: String) {
     })));
 }
 
+/// Injects the editor into the open page, in an isolated world the page cannot reach.
 fn start_editor(id: i64) {
     let Some(b) = tab(id) else { return };
     let host = host_of(&b.main_frame().map(|f| us(&f.url())).unwrap_or_default());
@@ -615,6 +631,7 @@ enum Job {
     Judge(Request, Callback, Value),
     Allow(i32),
     Started(i64),
+    Close(Browser),
     /// The checked installer of a new version, or what went wrong.
     Update(i32, Result<PathBuf, String>),
     #[cfg(windows)]
@@ -636,6 +653,7 @@ wrap_task! {
                     ui(win, json!({ "t": "update", "ready": error.is_none(), "error": error }));
                 }
                 Job::Started(id) => started(id),
+                Job::Close(b) => if let Some(h) = b.host() { h.close_browser(1) },
                 #[cfg(windows)]
                 Job::Destroy(h) => native::destroy(h),
             }
@@ -1052,6 +1070,9 @@ wrap_browser_process_handler! {
             register_scheme_handler_factory(Some(&"prizma".into()), None, Some(&mut Assets::new()));
             new_window();
         }
+        fn default_client(&self) -> Option<Client> {
+            Some(PClient::new(Role { kind: Kind::Stray, win: st(|s| s.wins.keys().min().copied()).unwrap_or(0), id: 0 }))
+        }
         fn on_already_running_app_relaunch(&self, cmd: Option<&mut CommandLine>, _cwd: Option<&CefString>) -> i32 {
             let mut args = CefStringList::new();
             cmd.unwrap().arguments(Some(&mut args));
@@ -1132,9 +1153,17 @@ wrap_life_span_handler! {
             *client = Some(PClient::new(Role { kind: Kind::Tab, win, id }));
             0
         }
+        fn on_before_dev_tools_popup(&self, _b: Option<&mut Browser>, _info: Option<&mut WindowInfo>, client: Option<&mut Option<Client>>, _settings: Option<&mut BrowserSettings>, _extra: Option<&mut Option<DictionaryValue>>, _use_default: Option<&mut i32>) {
+            if let Some(c) = client { // with the tab's own they would take its place
+                *c = Some(PClient::new(Role { kind: Kind::Stray, win: self.role.win, id: 0 }));
+            }
+        }
         fn on_after_created(&self, b: Option<&mut Browser>) {
             let (Some(b), Role { kind, win, id }) = (b, self.role) else { return };
             st(|s| { s.browsers += 1; s.creating.remove(&id) });
+            if kind == Kind::Stray {
+                return;
+            }
             let observer = b.host().and_then(|h| h.add_dev_tools_message_observer(Some(&mut PObserver::new(self.role))));
             if kind == Kind::Ui {
                 st(|s| {
@@ -1143,13 +1172,14 @@ wrap_life_span_handler! {
                 });
                 return cdp(b, "Runtime.addBinding", json!({ "name": "native" }), None);
             }
-            st(|s| s.tabs.insert(id, Tab { win, browser: b.clone(), _observer: observer, script: None, placed: UNPLACED, reopen: false, room: None }));
+            st(|s| s.tabs.insert(id, Tab { win, browser: b.clone(), _observer: observer, script: None, placed: UNPLACED, turn: 0, reopen: false, room: None }));
             if st(|s| s.wins.get(&win).is_none_or(|w| w.closing)) {
                 if let Some(h) = b.host() { h.close_browser(1) } // was still being created when its window began to close
                 return;
             }
             if kind == Kind::Tab {
                 cdp(b, "Page.enable", json!({}), None);
+                cdp(b, "Page.addScriptToEvaluateOnNewDocument", json!({ "source": BASE_JS, "worldName": WORLD, "runImmediately": true }), None);
                 if let Some(url) = st(|s| s.first_url.get(&id).cloned())
                     && let Some(f) = b.main_frame() {
                     prepare_page(id, &url.clone(), move || f.load_url(Some(&url.as_str().into())));
@@ -1302,6 +1332,10 @@ wrap_load_handler! {
             st(|s| if let Some(t) = s.tabs.get_mut(&id).filter(|t| t.placed.is_none()) { t.placed = UNPLACED });
             apply_layout(win);
             if kind == Kind::Tab {
+                let frame = b.as_ref().and_then(|b| b.main_frame()).filter(|f| loading == 0 && us(&f.url()).starts_with("https://www.youtube.com/redirect?"));
+                if let Some(f) = frame {
+                    f.execute_java_script(Some(&LEAVE_YT.into()), None, 0);
+                }
                 let muted = b.and_then(|b| b.host()).is_some_and(|h| h.is_audio_muted() == 1);
                 ui(win, json!({ "t": "tab", "id": id, "loading": loading == 1, "back": back == 1, "fwd": fwd == 1, "muted": muted }));
                 if loading == 0 && st(|s| s.tabs.get_mut(&id).is_some_and(|t| std::mem::take(&mut t.reopen))) {
@@ -1350,6 +1384,13 @@ wrap_request_handler! {
             let url = req.map(|r| us(&r.url())).unwrap_or_default();
             if self.role.kind == Kind::Ui {
                 return !url.starts_with("prizma://ui/") as i32; // the interface never leaves its own page
+            }
+            if self.role.kind == Kind::Stray && !url.starts_with("devtools:") {
+                if main && !url.starts_with("chrome://new") {
+                    ui(self.role.win, json!({ "t": "open", "url": url }));
+                }
+                post_task(ThreadId::UI, Some(&mut Later::new(Job::Close(_b.unwrap().clone()))));
+                return 1;
             }
             if main && self.role.kind == Kind::Tab {
                 prepare_page(self.role.id, &url, || {});
@@ -1592,7 +1633,10 @@ wrap_window_delegate! {
                 w.set_window_app_icon(Some(&mut icon));
             }
             #[cfg(target_os = "linux")]
-            native::watch(w.window_handle());
+            {
+                native::name(w.window_handle());
+                native::watch(w.window_handle());
+            }
             w.show();
         }
         fn on_window_activation_changed(&self, _w: Option<&mut Window>, active: i32) {

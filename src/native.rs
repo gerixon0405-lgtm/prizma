@@ -84,6 +84,13 @@ mod os {
     pub fn init() {
         x!(0, b"XSetErrorHandler", (extern "C" fn(D, *mut c_void) -> i32), ignore);
     }
+    /// The desktop finds the launcher, with its name and icon, by this. Chromium drops the one given to it for a window without a frame.
+    pub fn name(win: Handle) {
+        let atom = |n: &'static [u8]| x!(0, b"XInternAtom", (D, *const u8, i32), dpy(), n.as_ptr(), 0) as Handle;
+        let class = b"prizma\0prizma\0"; // as StartupWMClass in telepites.sh
+        x!(0, b"XChangeProperty", (D, Handle, Handle, Handle, i32, i32, *const u8, i32),
+            dpy(), win, atom(b"WM_CLASS\0"), atom(b"STRING\0"), 8, 0, class.as_ptr(), class.len() as i32);
+    }
     /// Keyboard to this window: Chromium leaves it with the child window that had it last.
     pub fn focus(win: Handle) {
         x!(0, b"XSetInputFocus", (D, Handle, i32, u64), dpy(), win, 2, 0); // 2 = RevertToParent
@@ -202,7 +209,7 @@ mod os {
             let p = buf.as_mut_ptr().cast::<u8>();
             std::ptr::copy_nonoverlapping((&raw const hd).cast(), p, hs);
             std::ptr::copy_nonoverlapping(rects.as_ptr().cast(), p.add(hs), rs);
-            let rgn = ExtCreateRegion(std::ptr::null(), (hs + rs) as u32, p.cast());
+            let rgn = if rects.is_empty() { CreateRectRgn(0, 0, 0, 0) } else { ExtCreateRegion(std::ptr::null(), (hs + rs) as u32, p.cast()) };
             SetWindowRgn(win.0.cast(), rgn, 1); // the window owns rgn from here
             SetWindowPos(win.0.cast(), std::ptr::null_mut(), b.x, b.y, b.w, b.h, SWP_NOACTIVATE | SWP_SHOWWINDOW); // null = HWND_TOP
         }
@@ -241,7 +248,7 @@ pub fn exit() {
 #[cfg(windows)]
 pub use os::destroy;
 #[cfg(target_os = "linux")]
-pub use os::{on_click, under_pointer, watch};
+pub use os::{name, on_click, under_pointer, watch};
 
 #[cfg(test)]
 mod tests {

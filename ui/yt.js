@@ -26,7 +26,9 @@
     if (on) vars.replaceSync(`:root{color-scheme:${l.dark ? 'dark' : 'light'};${Object.entries(l.vars).map(([k, v]) => `${k}:${v}`).join(';')}}`);
     if (document.documentElement) { dark(); place(); }
   };
-  const start = () => { new MutationObserver(dark).observe(document.documentElement, { attributes: true, attributeFilter: MODES, subtree: true }); globalThis.PZ.look(look); };
+  // only for the app itself: on YouTube's bare pages, like the one before leaving for a link, the look would hide the text
+  const app = () => { if (!document.querySelector('ytd-app, yt-live-chat-app')) { globalThis.PZ.look(null); globalThis.PZ.look = () => {}; } };
+  const start = () => { document.readyState === 'loading' ? addEventListener('DOMContentLoaded', app, { once: true }) : queueMicrotask(app); new MutationObserver(dark).observe(document.documentElement, { attributes: true, attributeFilter: MODES, subtree: true }); globalThis.PZ.look(look); };
   if (document.documentElement) start(); else new MutationObserver((_, o) => { if (document.documentElement) { o.disconnect(); start(); } }).observe(document, { childList: true });
   addEventListener('resize', place); document.addEventListener('yt-navigate-finish', place); // the scrollbar comes and goes
 
