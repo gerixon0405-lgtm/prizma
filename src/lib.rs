@@ -19,6 +19,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering::Relaxed},
+    time::Instant,
 };
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -44,6 +45,15 @@ struct Role {
     win: i32,
     id: i64,
 }
+impl Role {
+    /// As things are now: a tab may have moved to another window since its browser was made.
+    fn now(self) -> Role {
+        Role { win: st(|s| s.tabs.get(&self.id).map_or(self.win, |t| t.win)), ..self }
+    }
+    fn win(self) -> i32 {
+        self.now().win
+    }
+}
 
 /// Where new tabs are created until the interface places them, so nothing flashes up.
 const OFFSCREEN: i32 = -20000;
@@ -56,8 +66,6 @@ struct Win {
     ready: bool,
     closing: bool,
     layout: Value,
-    host_ready: bool,
-    host_queue: Vec<(String, Reply)>,
     /// Scripts for the `Kind::Cast` page while it loads; None once it runs.
     cast_queue: Option<Vec<String>>,
     /// Who gets the keys: a tab or extension popup, or the UI (`None`).
@@ -66,11 +74,14 @@ struct Win {
 
 struct Tab {
     win: i32,
+    /// The window it was made in, see `State::husks`.
+    born: i32,
     browser: Browser,
     _observer: Option<Registration>,
     /// Page script registered for the current site, see `prepare_page`.
     script: Option<String>,
     placed: Option<(Rc4, Vec<Rc4>)>,
+    crashed: Option<Instant>,
     /// Open the editor again once the page has reloaded.
     /// Counts the scripts asked for, see `prepare_page`.
     turn: u32,
@@ -93,16 +104,31 @@ struct State {
     /// How YouTube should look, see `look()` in app.js; null: as it is.
     look: Value,
     replies: HashMap<i32, Reply>,
+    /// The hidden page of `on_host` is there, and what waits until it is. One is enough for all windows.
+    host_ready: bool,
+    host_queue: Vec<(String, Reply)>,
+    /// Scripts it was given, and those that have answered.
+    host_calls: (u32, u32),
     hwvideo: bool,
     /// Browsers asked for but not there yet, with their window: it must not go away under them.
     creating: HashMap<i64, i32>,
     first_url: HashMap<i64, String>,
+    /// What the pages of sleeping tabs had, see `NAP_JS`.
+    naps: HashMap<i64, Value>,
     /// The next download asks where to go.
     save_as: bool,
     popups: HashMap<i64, Value>,
     load_dir: Option<String>,
     xpi: HashSet<String>,
     downloads: HashMap<u32, DownloadItemCallback>,
+    /// The tab on the pointer, see `Drag`.
+    drag: Option<Drag>,
+    /// Windows opened for a tab: what it is, and where they go.
+    adopt: HashMap<i32, (Value, Rect)>,
+    /// Closed windows, kept hidden and empty: a page that has moved away from one still belongs to it and would die with it.
+    husks: HashMap<i32, Window>,
+    /// The windows, the one used last at the end.
+    recent: Vec<i32>,
     /// Background pages by extension id, and the folder of the extension.
     bgs: HashMap<String, (i64, PathBuf)>,
     /// Background pages that decide about requests.
@@ -118,6 +144,18 @@ struct State {
     installer: Option<PathBuf>,
     restart: bool,
     browsers: i32,
+}
+
+/// A tab pulled out of its strip: the window that travels with the pointer, and where in that window the pointer holds it.
+struct Drag {
+    win: i32,
+    id: i64,
+    tab: Value,
+    grip: (i32, i32),
+    /// The window whose tab strip is under the pointer.
+    over: Option<i32>,
+    /// The system is asked where the pointer is, see `Job::Follow`.
+    asked: bool,
 }
 
 /// Neither shown nor hidden yet: differs from every layout, so the next one acts on it.
@@ -150,9 +188,7 @@ fn us(v: &CefStringUserfree) -> String {
 fn first_of(l: &mut CefStringList) -> Option<String> {
     std::mem::take(l).into_iter().next()
 }
-fn host_id(win: i32) -> i64 {
-    -(win as i64) * 10 - 1
-}
+const HOST: i64 = -1;
 fn popup_id(win: i32) -> i64 {
     -(win as i64) * 10 - 2
 }
@@ -271,6 +307,8 @@ fn refocus(win: i32) {
     let Some(h) = b.and_then(|b| b.host()) else { return };
     let child = st(|s| s.wins.get(&win).is_some_and(|w| w.focus.is_some_and(|id| s.tabs.contains_key(&id))));
     let target = if child { h.window_handle() } else { w.window_handle() };
+    #[cfg(target_os = "linux")]
+    native::keys(w.window_handle(), child.then_some(target));
     // Setting it again would blur the page in the middle of a click. And by now another window may have it: two would take it
     // from each other for ever. If this one gets it back, its activation leads here again
     if native::has_focus(target) || native::focus_elsewhere(&handles(win)) {
@@ -308,22 +346,28 @@ wrap_task! {
 
 /// Runs JS in the hidden chrome://extensions page, creating it on first use.
 fn on_host(win: i32, js: String, reply: Reply) {
-    let ready = st(|s| s.wins.get(&win).is_some_and(|w| w.host_ready)).then(|| tab(host_id(win))).flatten();
+    let ready = st(|s| s.host_ready).then(|| tab(HOST)).flatten();
     if let Some(b) = ready {
+        st(|s| s.host_calls.0 += 1);
         let p = json!({ "expression": js, "awaitPromise": true, "returnByValue": true, "userGesture": true });
         return cdp(&b, "Runtime.evaluate", p, Some(Box::new(move |v| {
+            let calls = st(|s| { s.host_calls.1 += 1; s.host_calls.0 });
+            post_delayed_task(ThreadId::UI, Some(&mut Later::new(Job::Rest(calls))), 30_000);
             let err = v["exceptionDetails"]["exception"]["description"].as_str().map(|e| json!({ "error": e }));
             reply(err.unwrap_or_else(|| v["result"]["value"].clone()))
         })));
     }
     let first = st(|s| {
-        let Some(w) = s.wins.get_mut(&win) else { return false };
-        w.host_queue.push((js, reply));
-        w.host_queue.len() == 1
+        s.host_queue.push((js, reply));
+        s.host_queue.len() == 1 && !s.tabs.contains_key(&HOST)
     });
     if first {
-        create(Role { kind: Kind::Host, win, id: host_id(win) }, "chrome://extensions/", Rect { x: OFFSCREEN, y: 0, width: 800, height: 600 });
+        open_host(win);
     }
+}
+
+fn open_host(win: i32) {
+    create(Role { kind: Kind::Host, win, id: HOST }, "chrome://extensions/", Rect { x: OFFSCREEN, y: 0, width: 800, height: 600 });
 }
 
 /// The folder of the extension that may film tabs. Its key in the manifest fixes its id, whatever the folder.
@@ -368,7 +412,7 @@ fn create(role: Role, url: &str, r: Rect) {
     let style = if matches!(role.kind, Kind::Popup | Kind::Bg) { RuntimeStyle::ALLOY } else { RuntimeStyle::CHROME };
     let info = WindowInfo { runtime_style: style, ..Default::default() }.set_as_child(w.window_handle(), &r);
     // our script must be registered before the page starts, so such a tab opens blank first
-    let wait = role.kind == Kind::Tab && page_script(role.id, &host_of(url)).is_some();
+    let wait = role.kind == Kind::Tab && (page_script(role.id, &host_of(url)).is_some() || st(|s| s.naps.contains_key(&role.id)));
     if wait {
         st(|s| s.first_url.insert(role.id, url.into()));
     }
@@ -416,13 +460,71 @@ const PAGE_JS: &str = include_str!("../ui/page.js");
 const EDITOR_JS: &str = include_str!("../ui/editor.js");
 const ROOM_JS: &str = include_str!("../ui/room.js");
 const BASE_JS: &str = include_str!("../ui/base.js");
-const YT_JS: &str = include_str!("../ui/yt.js");
-const YT_CSS: &str = include_str!("../ui/yt.css");
+const LOOK_JS: &str = include_str!("../ui/look.js");
+const LOOK_CSS: &str = include_str!("../ui/look.css");
+/// The websites that can wear the browser's style.
+const LOOKS: [(&str, &str, &str); 5] = [
+    ("youtube", "youtube.com", include_str!("../ui/look-youtube.css")),
+    ("twitch", "twitch.tv", include_str!("../ui/look-twitch.css")),
+    ("reddit", "reddit.com", include_str!("../ui/look-reddit.css")),
+    ("kick", "kick.com", include_str!("../ui/look-kick.css")),
+    ("instagram", "instagram.com", include_str!("../ui/look-instagram.css")),
+];
 const GORYON_JS: &str = include_str!("../ui/goryon-yt.js");
 const GORYON_CSS: &str = include_str!("../ui/goryon-yt.css");
 const LOGO: &[u8] = include_bytes!("../ui/goryon.webp");
 const ICON: &[u8] = include_bytes!("../ui/goryon-o.webp");
 const WORLD: &str = "prizma";
+/// What a page needs to go on after a sleep, or null if it must not be put to sleep: it plays something (`this`: its audio contexts), tells
+/// the user things, talks to the page that opened it, or holds text the user has typed.
+const NAP_JS: &str = r#"function () {
+    const all = q => [...document.querySelectorAll(q)];
+    const typed = i => i.value && (i.matches(':user-valid, :user-invalid') || i.matches('textarea, input:not([type]), [type=text], [type=email], [type=number], [type=password], [type=tel], [type=url]') && i.value !== i.defaultValue && i.checkVisibility())
+        && !i.closest('[role=search], [action*=search]') && !/search|^q$/i.test(i.name + i.type + i.id);
+    if (document.visibilityState !== 'hidden' || opener || Notification.permission === 'granted' || navigator.mediaSession.playbackState === 'playing' || document.pictureInPictureElement
+        || this.some(c => c.state === 'running') || all('video, audio').some(m => !m.paused && !m.ended) || all('iframe[allow*=autoplay], iframe[allow*=camera]').some(f => f.offsetWidth > 1)
+        || all('input:not([type=hidden], [type=submit], [type=button]), textarea, select').some(typed) || all('[contenteditable=true], [contenteditable=""]').some(e => e.textContent.trim())) return null;
+    const leave = document.createEvent('BeforeUnloadEvent'); leave.initEvent('beforeunload', false, true);
+    return dispatchEvent(leave) ? { y: scrollY, at: location.origin, kept: { ...sessionStorage } } : null;
+}"#;
+
+/// Puts a tab to sleep if its page allows it: the page ends, the tab stays, and loads it again when it is wanted.
+fn nap(win: i32, id: i64, b: &Browser) {
+    fn call(b: &Browser, method: &str, params: Value, next: impl FnOnce(&Browser, Value) + 'static) {
+        let b2 = b.clone();
+        cdp(b, method, params, Some(Box::new(move |v| next(&b2, v))));
+    }
+    // sound made by a script has no element in the page: the engine has to look for its source
+    call(b, "Runtime.evaluate", json!({ "expression": "AudioContext.prototype" }), move |b, v| {
+        call(b, "Runtime.queryObjects", json!({ "prototypeObjectId": v["result"]["objectId"] }), move |b, v| {
+            call(b, "Runtime.callFunctionOn", json!({ "objectId": v["objects"]["objectId"], "functionDeclaration": NAP_JS, "returnByValue": true }), move |b, v| {
+                let had = v["result"]["value"].clone();
+                if had.is_null() {
+                    return;
+                }
+                call(b, "Page.getNavigationHistory", json!({}), move |b, v| {
+                    let at = v["currentIndex"].as_u64().unwrap_or(0) as usize;
+                    if v["entries"][at]["transitionType"] == "form_submit" {
+                        return; // its address alone may not bring the same page back
+                    }
+                    let back: Vec<_> = v["entries"].as_array().into_iter().flatten().take(at).filter_map(|e| e["url"].as_str()).filter(|u| *u != "about:blank").collect();
+                    st(|s| s.naps.insert(id, had));
+                    ui(win, json!({ "t": "nap", "id": id, "back": back }));
+                    if let Some(h) = b.host() { h.close_browser(1) }
+                });
+            });
+        });
+    });
+}
+
+/// The page of a tab that slept is there again: scrolls it to where it was, unless the user is faster.
+fn woken(id: i64, b: &Browser) {
+    let Some(had) = st(|s| (!s.first_url.contains_key(&id)).then(|| s.naps.remove(&id)).flatten()) else { return };
+    cdp(b, "Page.removeScriptToEvaluateOnNewDocument", json!({ "identifier": had["script"] }), None);
+    let js = format!("(() => {{ let n = 20; for (const e of ['wheel', 'pointerdown', 'keydown']) addEventListener(e, () => n = 0, {{ once: true }});
+        (function f() {{ if (n-- > 0) {{ scrollTo(0, {0}); if (Math.abs(scrollY - {0}) > 2) setTimeout(f, 150); }} }})(); }})()", had["y"]);
+    cdp(b, "Runtime.evaluate", json!({ "expression": js }), None);
+}
 
 fn data_url(mime: &str, bytes: &[u8]) -> String {
     format!("data:{mime};base64,{}", us(&base64_encode(Some(bytes))))
@@ -435,6 +537,16 @@ fn host_of(url: &str) -> String {
 
 fn is_youtube(host: &str) -> bool {
     host == "youtube.com" || host.ends_with(".youtube.com")
+}
+
+/// Name and stylesheet of the look a site can have. Apart from YouTube, only the main site: the others under the same name are built differently.
+fn look_of(host: &str) -> Option<(&'static str, &'static str)> {
+    LOOKS.iter().find(|(_, d, _)| host.strip_prefix("www.").unwrap_or(host) == *d || *d == "youtube.com" && is_youtube(host)).map(|(name, _, css)| (*name, *css))
+}
+
+/// The call that puts the look on a page, or takes it off.
+fn look_js(id: i64, name: &str, css: &str, look: &Value) -> String {
+    format!("(({LOOK_JS}))({}, {look}, {id}, '{name}');\n", json!(format!("{LOOK_CSS}{css}")))
 }
 
 /// Where a link on YouTube leads. YouTube's own page in between stays empty for some signed-in users and asks everybody else whether they are sure.
@@ -456,17 +568,19 @@ fn past_youtube(url: &str, from: &str) -> Option<String> {
 
 /// The script a site gets before its own code runs; None (zero cost) for untouched sites.
 fn page_script(id: i64, host: &str) -> Option<String> {
-    let (site, look) = st(|s| (s.edits.get(host).cloned(), if is_youtube(host) { s.look.clone() } else { Value::Null }));
-    if site.is_none() && look.is_null() {
+    let style = look_of(host).zip(Some(st(|s| s.look.clone())).filter(|l| !l.is_null()));
+    let site = st(|s| s.edits.get(host).cloned());
+    if site.is_none() && style.is_none() {
         return None;
     }
-    let chat = if !look.is_null() { " || location.pathname.startsWith('/live_chat')" } else { "" }; // the chat is a frame, but gets the theme too
+    let chat = if style.is_some() && is_youtube(host) { " || location.pathname.startsWith('/live_chat')" } else { "" }; // the chat is a frame, but gets the theme too
     // the host: a redirect can be faster than the removal of the script made for the page before
     let mut js = format!("if (location.host === {} && (top === self{chat})) {{ {PAGE_JS}\nPZ.start(top === self ? {} : null);\n", json!(host), site.unwrap_or(Value::Null));
-    if !look.is_null() {
-        js += &format!("(({YT_JS}))({}, {look}, {id});\n", json!(YT_CSS));
+    let gory = is_youtube(host) && style.as_ref().is_some_and(|(_, look)| look["kind"] == "goryon");
+    if let Some(((name, css), look)) = style {
+        js += &look_js(id, name, css, &look);
     }
-    if look["kind"] == "goryon" {
+    if gory {
         js += &format!("(({GORYON_JS}))({}, {}, {});\n", json!(GORYON_CSS), json!(data_url("image/webp", LOGO)), json!(data_url("image/webp", ICON)));
     }
     Some(js + "}")
@@ -480,8 +594,9 @@ fn prepare_page(id: i64, url: &str, then: impl FnOnce() + 'static) {
     let (old, turn) = st(|s| s.tabs.get_mut(&id).map(|t| { t.turn += 1; (t.script.take(), t.turn) })).unwrap_or_default();
     remove(&b, old);
     let host = host_of(url);
-    // YouTube loads itself anew at every click when it is not as dark or light as the system: show it the look's own mode as the system's
-    let dark = st(|s| s.look["dark"].as_bool()).filter(|_| is_youtube(&host));
+    // YouTube loads itself anew at every click when it is not as dark or light as the system, and the others follow the system too:
+    // show them the look's own mode as the system's
+    let dark = st(|s| s.look["dark"].as_bool()).filter(|_| look_of(&host).is_some());
     let features: Vec<_> = dark.iter().map(|d| json!({ "name": "prefers-color-scheme", "value": if *d { "dark" } else { "light" } })).collect();
     cdp(&b, "Emulation.setEmulatedMedia", json!({ "features": features }), None);
     let Some(js) = page_script(id, &host) else { return then() };
@@ -548,7 +663,7 @@ fn from_page(role: Role, msg: Value, world: i64) {
         if msg["d"]["k"] == "up" {
             st(|s| if let Some(t) = s.tabs.get_mut(&role.id) { t.room = Some((t.room.take().map_or(String::new(), |r| r.0), world)) });
         }
-        return cast(role.win, format!("C.seen({})", msg["d"]), false);
+        return cast(role.win(), format!("C.seen({})", msg["d"]), false);
     }
     if msg["t"] == "save" {
         let Some(url) = tab(role.id).and_then(|b| b.main_frame()).map(|f| us(&f.url())) else { return };
@@ -575,7 +690,7 @@ fn from_page(role: Role, msg: Value, world: i64) {
     if msg["t"] == "closed" && st(|s| s.tabs.get(&role.id).is_some_and(|t| t.room.is_none())) && let Some(b) = tab(role.id) {
         cdp(&b, "Runtime.disable", json!({}), None);
     }
-    ui(role.win, json!({ "t": "page", "id": role.id, "msg": msg["t"] }));
+    ui(role.win(), json!({ "t": "page", "id": role.id, "msg": msg["t"] }));
 }
 
 // ---------------------------------------------------------------- extensions
@@ -699,12 +814,17 @@ enum Job {
     Judge(Request, Callback, Value),
     Allow(i32),
     Started(i64),
+    /// Ends the hidden extension page if nobody has needed it since; it costs as much memory as a website.
+    Rest(u32),
     Close(Browser),
     Load(Frame, String),
     /// The checked installer of a new version, or what went wrong.
     Update(i32, Result<PathBuf, String>),
     #[cfg(windows)]
     Destroy(usize),
+    /// Windows may stop telling the interface about the pointer once the window of the tab on it shows up.
+    #[cfg(windows)]
+    Follow,
 }
 wrap_task! {
     struct Later { job: Job }
@@ -712,6 +832,19 @@ wrap_task! {
         fn execute(&self) {
             match self.job.clone() {
                 Job::Judge(req, cb, v) => judge(Ask { req, cb, left: 0 }, v),
+                #[cfg(windows)]
+                Job::Follow => {
+                    let (x, y, down) = native::pointer();
+                    let p = display_convert_screen_point_from_pixels(Some(&Point { x, y }));
+                    drag(0, &json!({ "c": if down { "follow" } else { "drop" }, "x": p.x, "y": p.y, "asked": true }));
+                    if down {
+                        post_delayed_task(ThreadId::UI, Some(&mut Later::new(Job::Follow)), 8);
+                    }
+                }
+                Job::Rest(n) => if st(|s| s.host_calls == (n, n) && std::mem::take(&mut s.host_ready))
+                    && let Some(h) = tab(HOST).and_then(|b| b.host()) {
+                    h.close_browser(1);
+                },
                 Job::Allow(n) => if let Some(a) = st(|s| s.asks.remove(&n)) {
                     st(|s| s.judges.clear()); // no answer in time: stop asking until it does answer
                     a.cb.cont();
@@ -838,7 +971,10 @@ fn command(win: i32, m: Value) {
             st(|s| if let Some(w) = s.wins.get_mut(&win) { w.layout = m });
             apply_layout(win);
         }
-        "close" => if let Some(h) = host { h.close_browser(0) },
+        "close" => {
+            st(|s| s.naps.remove(&id));
+            if let Some(h) = host { h.close_browser(0) }
+        }
         "load" => if let Some(f) = browser.and_then(|b| b.main_frame()) { f.load_url(Some(&txt("url").as_str().into())) },
         "focus" => {
             st(|s| if let Some(w) = s.wins.get_mut(&win) { w.focus = host.is_some().then_some(id) });
@@ -849,6 +985,7 @@ fn command(win: i32, m: Value) {
             let chrome = |c| h.execute_chrome_command(c, WindowOpenDisposition::CURRENT_TAB);
             match m["a"].as_str().unwrap_or("") {
                 "back" => b.go_back(),
+                "replace" => cdp(&b, "Runtime.evaluate", json!({ "expression": format!("location.replace({})", m["url"]) }), None),
                 "forward" => b.go_forward(),
                 "reload" => b.reload(),
                 "hard" => b.reload_ignore_cache(),
@@ -869,6 +1006,16 @@ fn command(win: i32, m: Value) {
             let p = json!({ "format": "webp", "quality": 80, "optimizeForSpeed": true });
             cdp(&b, "Page.captureScreenshot", p, Some(Box::new(move |v| ui(win, json!({ "t": "shot", "id": id, "data": v["data"] })))));
         },
+        "nap" => if let Some(b) = browser { nap(win, id, &b) },
+        // the page as it moves; the engine waits with the next picture until this one is on the screen
+        "live" => if let Some(b) = browser {
+            if m["on"] == true {
+                cdp(&b, "Page.startScreencast", json!({ "format": "jpeg", "quality": 80 }), None);
+            } else {
+                cdp(&b, "Page.stopScreencast", json!({}), None);
+            }
+        },
+        "shown" => if let Some(b) = browser { cdp(&b, "Page.screencastFrameAck", json!({ "sessionId": m["n"] }), None) },
         "zoom" => if let Some(h) = st(|s| s.wins.get(&win).and_then(|w| w.ui.clone())).and_then(|b| b.host()) {
             h.set_zoom_level(m["z"].as_f64().unwrap_or(1.0).clamp(0.5, 3.0).log(1.2));
         },
@@ -893,11 +1040,17 @@ fn command(win: i32, m: Value) {
                 _ => {}
             }
         }
+        "tear" | "follow" | "drop" => drag(win, &m),
         "title" => if let Some(w) = window(win) { w.set_title(Some(&txt("text").as_str().into())) },
         "save" => {
             let key = txt("key");
             if ["settings", "favs", "history", "session", "wallpaper", "friends"].contains(&key.as_str()) && !st(|s| s.incognito) {
-                write_json(&profile_dir().join(key + ".json"), &m["value"]);
+                write_json(&profile_dir().join(format!("{key}.json")), &m["value"]);
+                if ["settings", "favs", "history"].contains(&key.as_str()) { // or the other windows would undo it with their next change
+                    for w in st(|s| s.wins.keys().copied().filter(|w| *w != win).collect::<Vec<_>>()) {
+                        ui(w, json!({ "t": "saved", "key": key, "value": m["value"] }));
+                    }
+                }
             }
         }
         "keys" => st(|s| s.keys = m["list"].as_array().into_iter().flatten().filter_map(|k| k.as_str().map(Into::into)).collect()),
@@ -910,12 +1063,12 @@ fn command(win: i32, m: Value) {
             let open: Vec<_> = st(|s| s.tabs.iter().map(|(id, t)| (*id, t.browser.clone())).collect());
             for (id, b) in open {
                 let url = b.main_frame().map(|f| us(&f.url())).unwrap_or_default();
-                if is_youtube(&host_of(&url)) {
+                if let Some((name, css)) = look_of(&host_of(&url)) {
                     prepare_page(id, &url, || {});
-                    if was["kind"] == "goryon" || now["kind"] == "goryon" {
+                    if name == "youtube" && was["kind"] != now["kind"] && (was["kind"] == "goryon" || now["kind"] == "goryon") {
                         b.reload();
                     } else {
-                        run_now(&b, format!("if (top === self || location.pathname.startsWith('/live_chat')) {{ {PAGE_JS}\n(({YT_JS}))({}, {now}, {id}); }}", json!(YT_CSS)));
+                        run_now(&b, format!("if (top === self || location.pathname.startsWith('/live_chat')) {{ {PAGE_JS}\n{} }}", look_js(id, name, css, &now)));
                     }
                 }
             }
@@ -1080,15 +1233,26 @@ fn bounds(w: &Window) -> Value {
 fn ready(win: i32) {
     start_backgrounds(win);
     let dir = profile_dir();
+    // the interface starts again after a crash of its own: its pages have gone on without it
+    let open: Vec<_> = st(|s| s.tabs.iter().filter(|(id, t)| **id > 0 && t.win == win).map(|(id, t)| (*id, t.browser.clone())).collect());
+    let mut alive: Vec<_> = open.into_iter().map(|(id, b)| {
+        let at = b.host().and_then(|h| h.visible_navigation_entry()).map(|e| (us(&e.url()), us(&e.title()))).unwrap_or_default();
+        json!({ "id": id, "url": at.0, "title": at.1, "back": b.can_go_back() == 1, "fwd": b.can_go_forward() == 1 })
+    }).collect();
+    alive.sort_by_key(|t| t["id"].as_i64());
     let (incognito, first, profile) = st(|s| {
         if let Some(w) = s.wins.get_mut(&win) {
             w.ready = true;
         }
-        (s.incognito, s.wins.len() == 1, s.profile.clone())
+        (s.incognito, s.wins.keys().min() == Some(&win), s.profile.clone())
     });
     let get = |k: &str| read_json(&dir.join(format!("{k}.json")));
+    let adopt = st(|s| s.adopt.remove(&win)).map(|a| a.0);
+    if let Some(id) = adopt.as_ref().and_then(|t| t["id"].as_i64()) {
+        move_tab(id, win);
+    }
     ui(win, json!({
-        "t": "init", "lang": lang::now().code, "dict": lang::words(), "win": win, "settings": get("settings"), "favs": get("favs"), "wallpaper": get("wallpaper"),
+        "t": "init", "alive": alive, "adopt": adopt, "lang": lang::now().code, "dict": lang::words(), "win": win, "settings": get("settings"), "favs": get("favs"), "wallpaper": get("wallpaper"),
         "history": if incognito { Value::Null } else { get("history") },
         "friends": if incognito { Value::Null } else { get("friends") },
         "updatable": updatable(), "oldExts": if incognito { vec![] } else { ext::outdated(&dir.join("ext")) },
@@ -1101,6 +1265,76 @@ fn ready(win: i32) {
 
 fn new_window() {
     window_create_top_level(Some(&mut PWindow::new(st(|s| { s.next += 1; s.next }))));
+}
+
+/// A tab is dragged out of its strip, along, and dropped; positions are on the screen.
+fn drag(win: i32, m: &Value) {
+    let n = |k: &str| m[k].as_f64().unwrap_or(0.0).round() as i32;
+    let (x, y) = (n("x"), n("y"));
+    if m["c"] == "tear" {
+        let Some(w) = window(win) else { return };
+        let grip = (n("gx"), n("gy"));
+        let own = if m["solo"] == true {
+            if w.is_maximized() == 1 { w.restore() }
+            win // the only tab takes its window along
+        } else {
+            let r = if w.is_maximized() == 1 { Rect { width: w.bounds().width * 3 / 4, height: w.bounds().height * 3 / 4, ..w.bounds() } } else { w.bounds() };
+            let new = st(|s| {
+                s.next += 1;
+                s.adopt.insert(s.next, (m["tab"].clone(), Rect { x: x - grip.0, y: y - grip.1, ..r }));
+                s.next
+            });
+            window_create_top_level(Some(&mut PWindow::new(new)));
+            new
+        };
+        st(|s| s.drag = Some(Drag { win: own, id: m["id"].as_i64().unwrap_or(0), tab: m["tab"].clone(), grip, over: None, asked: false }));
+        #[cfg(windows)]
+        if native::pointer().2 { // not when a finger pulls it
+            st(|s| if let Some(d) = s.drag.as_mut() { d.asked = true });
+            post_task(ThreadId::UI, Some(&mut Later::new(Job::Follow)));
+        }
+    }
+    let Some((own, grip, was, asked)) = st(|s| s.drag.as_ref().map(|d| (d.win, d.grip, d.over, d.asked))) else { return };
+    if asked && m["asked"].is_null() && m["c"] != "tear" {
+        return;
+    }
+    if let Some(w) = window(own) {
+        w.set_position(Some(&Point { x: x - grip.0, y: y - grip.1 }));
+    }
+    // the uppermost of the other windows there, if the pointer is on its tab strip
+    let others: Vec<_> = st(|s| s.recent.iter().rev().filter(|i| **i != own).filter_map(|i| s.wins.get(i).map(|w| (*i, w.window.clone(), w.layout["strip"].clone()))).collect());
+    let over = others.into_iter().map(|(i, w, strip)| (i, w.bounds_in_screen(), strip)).find(|(_, r, _)| x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height).filter(|(_, r, strip)| {
+        let at = |k: &str| strip[k].as_f64().unwrap_or(0.0) as i32;
+        x >= r.x + at("x") && y >= r.y + at("y") && x < r.x + at("x") + at("w") && y < r.y + at("y") + at("h")
+    }).map(|(i, r, _)| (i, x - r.x, y - r.y));
+    let now = over.map(|o| o.0);
+    if m["c"] != "drop" {
+        if was != now {
+            st(|s| if let Some(d) = s.drag.as_mut() { d.over = now });
+            for (w, on) in [(was, false), (now, true)] {
+                if let Some(w) = w { ui(w, json!({ "t": "over", "on": on })) }
+            }
+        }
+        return;
+    }
+    let Some(d) = st(|s| s.drag.take()) else { return };
+    if let Some((to, x, y)) = over {
+        st(|s| s.adopt.remove(&own));
+        move_tab(d.id, to);
+        ui(to, json!({ "t": "adopt", "tab": d.tab, "x": x, "y": y }));
+        if let Some(w) = window(to) { w.activate() }
+        if let Some(w) = window(own) { w.close() }
+    }
+}
+
+/// Puts the page of a tab into another window as it is: it does not load again, a video in it plays on.
+fn move_tab(id: i64, win: i32) {
+    let (Some(h), Some(w)) = (tab(id).and_then(|b| b.host()), window(win)) else { return };
+    st(|s| {
+        for w in s.wins.values_mut().filter(|w| w.focus == Some(id)) { w.focus = None }
+        if let Some(t) = s.tabs.get_mut(&id) { (t.win, t.placed) = (win, UNPLACED) }
+    });
+    native::adopt(h.window_handle(), w.window_handle());
 }
 
 /// "ctrl+shift+t" style name of a key press.
@@ -1143,6 +1377,10 @@ wrap_app! {
                 if std::env::var_os("WAYLAND_DISPLAY").is_some() {
                     cmd.append_switch(Some(&"disable-gpu-vsync".into()));
                 }
+                // An add-on or page that reaches past its WebAssembly memory should get an exception. The engine leaves that to a crash
+                // reporter, which does not run here, and the whole page died of it; with this off the code checks its addresses itself
+                let off = format!("{},WebAssemblyTrapHandler", us(&cmd.switch_value(Some(&"disable-features".into()))));
+                cmd.append_switch_with_value(Some(&"disable-features".into()), Some(&off.trim_start_matches(',').into()));
                 // with two GPUs the decoded frames can sit on the wrong one, which crashes the GPU process
                 if !st(|s| s.hwvideo) {
                     cmd.append_switch(Some(&"disable-accelerated-video-decode".into()));
@@ -1227,7 +1465,7 @@ wrap_life_span_handler! {
         fn on_before_popup(&self, _b: Option<&mut Browser>, _f: Option<&mut Frame>, _pid: i32, url: Option<&CefString>, _name: Option<&CefString>,
             disposition: WindowOpenDisposition, _gesture: i32, _features: Option<&PopupFeatures>, info: Option<&mut WindowInfo>,
             client: Option<&mut Option<Client>>, _settings: Option<&mut BrowserSettings>, _extra: Option<&mut Option<DictionaryValue>>, _nojs: Option<&mut i32>) -> i32 {
-            let Role { win, id: opener, kind } = self.role;
+            let Role { win, id: opener, kind } = self.role.now();
             let (Some(info), Some(client)) = (info, client) else { return 0 };
             if kind == Kind::Ui {
                 return 1;
@@ -1252,11 +1490,11 @@ wrap_life_span_handler! {
         }
         fn on_before_dev_tools_popup(&self, _b: Option<&mut Browser>, _info: Option<&mut WindowInfo>, client: Option<&mut Option<Client>>, _settings: Option<&mut BrowserSettings>, _extra: Option<&mut Option<DictionaryValue>>, _use_default: Option<&mut i32>) {
             if let Some(c) = client { // with the tab's own they would take its place
-                *c = Some(PClient::new(Role { kind: Kind::Stray, win: self.role.win, id: 0 }));
+                *c = Some(PClient::new(Role { kind: Kind::Stray, win: self.role.win(), id: 0 }));
             }
         }
         fn on_after_created(&self, b: Option<&mut Browser>) {
-            let (Some(b), Role { kind, win, id }) = (b, self.role) else { return };
+            let (Some(b), Role { kind, win, id }) = (b, self.role.now()) else { return };
             st(|s| { s.browsers += 1; s.creating.remove(&id) });
             if kind == Kind::Stray {
                 return;
@@ -1269,7 +1507,7 @@ wrap_life_span_handler! {
                 });
                 return cdp(b, "Runtime.addBinding", json!({ "name": "native" }), None);
             }
-            st(|s| s.tabs.insert(id, Tab { win, browser: b.clone(), _observer: observer, script: None, placed: UNPLACED, turn: 0, reopen: false, room: None }));
+            st(|s| s.tabs.insert(id, Tab { crashed: None, win, born: win, browser: b.clone(), _observer: observer, script: None, placed: UNPLACED, turn: 0, reopen: false, room: None }));
             if st(|s| s.wins.get(&win).is_none_or(|w| w.closing)) {
                 if let Some(h) = b.host() { h.close_browser(1) } // was still being created when its window began to close
                 return;
@@ -1279,7 +1517,17 @@ wrap_life_span_handler! {
                 cdp(b, "Page.addScriptToEvaluateOnNewDocument", json!({ "source": BASE_JS, "worldName": WORLD, "runImmediately": true }), None);
                 if let Some(url) = st(|s| s.first_url.get(&id).cloned())
                     && let Some(f) = b.main_frame() {
-                    prepare_page(id, &url.clone(), move || f.load_url(Some(&url.as_str().into())));
+                    let load = move || prepare_page(id, &url.clone(), move || f.load_url(Some(&url.as_str().into())));
+                    if let Some(had) = st(|s| s.naps.get(&id).cloned()) {
+                        // many sites keep their sign-in or the state of the page here, and it ended with the page
+                        let js = format!("if (top === self && location.origin === {} && !sessionStorage.length) Object.assign(sessionStorage, {})", had["at"], had["kept"]);
+                        cdp(b, "Page.addScriptToEvaluateOnNewDocument", json!({ "source": js, "worldName": WORLD }), Some(Box::new(move |v| {
+                            st(|s| if let Some(n) = s.naps.get_mut(&id) { n["script"] = v["identifier"].clone() });
+                            load();
+                        })));
+                    } else {
+                        load();
+                    }
                 }
                 if let Some(ev) = st(|s| s.popups.remove(&id)) {
                     prepare_page(id, ev["url"].as_str().unwrap_or(""), || {});
@@ -1301,7 +1549,7 @@ wrap_life_span_handler! {
             0
         }
         fn on_before_close(&self, _b: Option<&mut Browser>) {
-            let Role { kind, win, id } = self.role;
+            let Role { kind, win, id } = self.role.now();
             let left = st(|s| {
                 s.browsers -= 1;
                 if kind != Kind::Ui { s.tabs.remove(&id); }
@@ -1317,14 +1565,29 @@ wrap_life_span_handler! {
             if kind == Kind::Tab {
                 ui(win, json!({ "t": "closed", "id": id }));
             }
+            if kind == Kind::Host {
+                let next = st(|s| { s.host_ready = false; s.host_calls = (0, 0); s.wins.iter().find(|(_, w)| !w.closing).map(|(i, _)| *i).filter(|_| !s.host_queue.is_empty()) });
+                next.into_iter().for_each(open_host);
+            }
             if kind == Kind::Bg && st(|s| s.wins.get(&win).is_some_and(|w| !w.closing)) {
                 list_ext(win); // opens it again if the add-on is still on
             }
             finish_close(win);
-            if left == 0 && st(|s| s.wins.is_empty()) {
+            let husks: Vec<_> = st(|s| { let born: HashSet<i32> = s.tabs.values().map(|t| t.born).collect(); s.husks.extract_if(|w, _| !born.contains(w)).map(|h| h.1).collect() });
+            husks.iter().for_each(|w| w.close());
+            if left == 0 && st(|s| s.wins.is_empty() && s.husks.is_empty()) {
                 quit_message_loop();
             }
         }
+    }
+}
+
+/// The window is no longer there for the user: the others take over what it did.
+fn window_gone(win: i32) {
+    st(|s| { s.wins.remove(&win); s.recent.retain(|w| *w != win) });
+    if let Some(other) = st(|s| s.wins.keys().min().copied()) {
+        ui(other, json!({ "t": "first" })); // from now on it keeps the session
+        start_backgrounds(other); // this window may have hosted them
     }
 }
 
@@ -1345,11 +1608,13 @@ wrap_dev_tools_message_observer! {
                 if let Some(cb) = st(|s| s.replies.remove(&(id as i32))) {
                     cb(v["result"].take());
                 }
+            } else if v["method"] == "Page.screencastFrame" {
+                ui(self.role.win(), json!({ "t": "frame", "id": self.role.id, "n": v["params"]["sessionId"], "data": v["params"]["data"] }));
             } else if v["method"] == "Runtime.bindingCalled"
                 && let Some(m) = v["params"]["payload"].as_str().and_then(|p| serde_json::from_str::<Value>(p).ok()) {
                 match (self.role.kind, v["params"]["name"].as_str()) {
-                    (Kind::Ui, Some("native")) => command(self.role.win, m),
-                    (Kind::Cast, Some("pzCast")) => from_cast(self.role.win, m),
+                    (Kind::Ui, Some("native")) => command(self.role.win(), m),
+                    (Kind::Cast, Some("pzCast")) => from_cast(self.role.win(), m),
                     (_, Some("pzSend")) => from_page(self.role, m, v["params"]["executionContextId"].as_i64().unwrap_or(0)),
                     (Kind::Bg, Some("prizmaAnswer")) if m["listen"] == true => {
                         if let Some(dir) = st(|s| {
@@ -1385,6 +1650,9 @@ wrap_display_handler! {
             if let (Kind::Cast, Some(b)) = (self.role.kind, &b) {
                 return cdp(b, "Runtime.addBinding", json!({ "name": "pzCast" }), None);
             }
+            if let (Kind::Ui, Some(b)) = (self.role.kind, &b) {
+                return cdp(b, "Runtime.addBinding", json!({ "name": "native" }), None); // again after a crash, the new process does not know it
+            }
             if self.role.kind == Kind::Tab && f.is_some_and(|f| f.is_main() == 1) {
                 if st(|s| s.first_url.contains_key(&self.role.id)) {
                     if s(url) == "about:blank" {
@@ -1393,29 +1661,29 @@ wrap_display_handler! {
                     st(|s| s.first_url.remove(&self.role.id));
                     b.inspect(|b| cdp(b, "Page.resetNavigationHistory", json!({}), None)); // no Back to the blank page
                 }
-                ui(self.role.win, json!({ "t": "tab", "id": self.role.id, "url": s(url) }));
+                ui(self.role.win(), json!({ "t": "tab", "id": self.role.id, "url": s(url) }));
             }
         }
         fn on_title_change(&self, _b: Option<&mut Browser>, title: Option<&CefString>) {
             if self.role.kind == Kind::Tab {
-                ui(self.role.win, json!({ "t": "tab", "id": self.role.id, "title": s(title) }));
+                ui(self.role.win(), json!({ "t": "tab", "id": self.role.id, "title": s(title) }));
             }
         }
         fn on_favicon_urlchange(&self, _b: Option<&mut Browser>, urls: Option<&mut CefStringList>) {
             if self.role.kind == Kind::Tab {
                 let first = urls.and_then(first_of);
-                ui(self.role.win, json!({ "t": "tab", "id": self.role.id, "icon": first }));
+                ui(self.role.win(), json!({ "t": "tab", "id": self.role.id, "icon": first }));
             }
         }
         fn on_fullscreen_mode_change(&self, _b: Option<&mut Browser>, on: i32) {
             if self.role.kind == Kind::Tab {
-                if let Some(w) = window(self.role.win) { w.set_fullscreen(on) }
-                ui(self.role.win, json!({ "t": "fullscreen", "id": self.role.id, "on": on == 1 }));
+                if let Some(w) = window(self.role.win()) { w.set_fullscreen(on) }
+                ui(self.role.win(), json!({ "t": "fullscreen", "id": self.role.id, "on": on == 1 }));
             }
         }
         fn on_auto_resize(&self, _b: Option<&mut Browser>, size: Option<&Size>) -> i32 {
             if let (Kind::Popup, Some(z)) = (self.role.kind, size) {
-                ui(self.role.win, json!({ "t": "popsize", "w": z.width, "h": z.height }));
+                ui(self.role.win(), json!({ "t": "popsize", "w": z.width, "h": z.height }));
             }
             1
         }
@@ -1432,13 +1700,15 @@ wrap_load_handler! {
     struct PLoad { role: Role }
     impl LoadHandler {
         fn on_loading_state_change(&self, b: Option<&mut Browser>, loading: i32, back: i32, fwd: i32) {
-            let Role { kind, win, id } = self.role;
+            let Role { kind, win, id } = self.role.now();
             // Chromium shows a new browser on its own after creation: hide it again if it is not laid out
             st(|s| if let Some(t) = s.tabs.get_mut(&id).filter(|t| t.placed.is_none()) { t.placed = UNPLACED });
             apply_layout(win);
             if kind == Kind::Tab {
+                let woke = b.as_ref().map(|b| (**b).clone());
                 let muted = b.and_then(|b| b.host()).is_some_and(|h| h.is_audio_muted() == 1);
                 ui(win, json!({ "t": "tab", "id": id, "loading": loading == 1, "back": back == 1, "fwd": fwd == 1, "muted": muted }));
+                if let Some(b) = woke.filter(|_| loading == 0) { woken(id, &b) }
                 if loading == 0 && st(|s| s.tabs.get_mut(&id).is_some_and(|t| std::mem::take(&mut t.reopen))) {
                     start_editor(id);
                 }
@@ -1447,8 +1717,7 @@ wrap_load_handler! {
                     cast(win, js, false);
                 }
             } else if kind == Kind::Host && loading == 0 {
-                let queued = st(|s| s.wins.get_mut(&win).map(|w| { w.host_ready = true; std::mem::take(&mut w.host_queue) }));
-                for (js, reply) in queued.unwrap_or_default() {
+                for (js, reply) in st(|s| { s.host_ready = true; std::mem::take(&mut s.host_queue) }) {
                     on_host(win, js, reply);
                 }
             }
@@ -1463,11 +1732,12 @@ wrap_keyboard_handler! {
             let Some(e) = e else { return 0 };
             let down = e.type_ == KeyEventType::RAWKEYDOWN;
             if let Some(k) = combo(e).filter(|k| down && st(|s| s.keys.contains(k))) {
-                ui(self.role.win, json!({ "t": "key", "k": k }));
+                ui(self.role.win(), json!({ "t": "key", "k": k }));
                 return 1;
             }
+            let win = self.role.win();
             // X11 sends keys to the page under the pointer even when the UI is being typed into: pass them on
-            let owner = st(|s| s.wins.get(&self.role.win).filter(|w| cfg!(target_os = "linux") && w.focus.is_none()).and_then(|w| w.ui.clone()));
+            let owner = st(|s| s.wins.get(&win).filter(|w| cfg!(target_os = "linux") && w.focus.is_none()).and_then(|w| w.ui.clone()));
             let Some(b) = owner.filter(|_| self.role.kind != Kind::Ui) else { return 0 };
             if let Some(h) = b.host() {
                 h.send_key_event(Some(e));
@@ -1492,7 +1762,7 @@ wrap_request_handler! {
             }
             if self.role.kind == Kind::Stray && !url.starts_with("devtools:") {
                 if main && !url.starts_with("chrome://new") {
-                    ui(self.role.win, json!({ "t": "open", "url": url }));
+                    ui(self.role.win(), json!({ "t": "open", "url": url }));
                 }
                 post_task(ThreadId::UI, Some(&mut Later::new(Job::Close(_b.unwrap().clone()))));
                 return 1;
@@ -1515,12 +1785,20 @@ wrap_request_handler! {
             }
             let url = s(url);
             let url = past_youtube(&url, &f.map(|f| us(&f.url())).unwrap_or_default()).unwrap_or(url);
-            ui(self.role.win, json!({ "t": "open", "url": url, "bg": d == WindowOpenDisposition::NEW_BACKGROUND_TAB, "opener": self.role.id }));
+            ui(self.role.win(), json!({ "t": "open", "url": url, "bg": d == WindowOpenDisposition::NEW_BACKGROUND_TAB, "opener": self.role.id }));
             1
         }
-        fn on_render_process_terminated(&self, _b: Option<&mut Browser>, _st: TerminationStatus, _code: i32, _text: Option<&CefString>) {
-            if self.role.kind == Kind::Tab {
-                ui(self.role.win, json!({ "t": "toast", "text": "The page crashed, reload it." }));
+        fn on_render_process_terminated(&self, b: Option<&mut Browser>, _st: TerminationStatus, _code: i32, _text: Option<&CefString>) {
+            let Role { kind, win, id } = self.role.now();
+            // once by itself; a page that crashes again within a minute would do so for ever
+            let again = st(|s| match s.tabs.get_mut(&id) {
+                Some(t) => t.crashed.replace(Instant::now()).is_none_or(|c| c.elapsed().as_secs() > 60),
+                None => kind == Kind::Ui, // without it nothing can be done at all
+            });
+            if kind == Kind::Host { st(|s| { s.host_ready = false; s.host_calls = (0, 0) }) }
+            if let Some(b) = b.filter(|_| again) { b.reload() }
+            if kind == Kind::Tab {
+                ui(win, json!({ "t": "toast", "text": if again { "The page crashed, it was loaded again." } else { "The page crashed, reload it." } }));
             }
         }
     }
@@ -1532,9 +1810,10 @@ wrap_focus_handler! {
         fn on_got_focus(&self, _b: Option<&mut Browser>) {
             // on X11 hovering is enough to get here, see `native::on_click`
             if cfg!(windows) && matches!(self.role.kind, Kind::Tab | Kind::Popup) {
-                st(|s| if let Some(w) = s.wins.get_mut(&self.role.win) { w.focus = Some(self.role.id) });
+                let win = self.role.win();
+                st(|s| if let Some(w) = s.wins.get_mut(&win) { w.focus = Some(self.role.id) });
                 if self.role.kind == Kind::Tab {
-                    ui(self.role.win, json!({ "t": "focus", "id": self.role.id }));
+                    ui(self.role.win(), json!({ "t": "focus", "id": self.role.id }));
                 }
             }
         }
@@ -1573,7 +1852,7 @@ wrap_download_handler! {
             let path = us(&d.full_path());
             if path.contains("Webstore Downloads") { return } // an extension on its way to the installer, not the user's download
             st(|s| if done || dead { s.downloads.remove(&id); } else { s.downloads.insert(id, cb.clone()); });
-            let win = self.role.win;
+            let win = self.role.win();
             if let Some((_, sha)) = st(|s| s.update.clone()).filter(|u| u.0 == us(&d.original_url())) {
                 ui(win, json!({ "t": "update", "pct": d.percent_complete(), "error": if dead { Some("the download was interrupted") } else { None } }));
                 if done || dead { st(|s| s.update = None) }
@@ -1588,15 +1867,15 @@ wrap_download_handler! {
             if st(|s| s.xpi.contains(&us(&d.original_url()))) {
                 if done {
                     st(|s| s.xpi.remove(&us(&d.original_url())));
-                    prepare_ext(self.role.win, Path::new(&path));
+                    prepare_ext(self.role.win(), Path::new(&path));
                     let _ = fs::remove_file(&path);
                 } else if dead {
-                    ui(self.role.win, json!({ "t": "toast", "text": "The add-on could not be downloaded." }));
+                    ui(self.role.win(), json!({ "t": "toast", "text": "The add-on could not be downloaded." }));
                 }
                 return;
             }
             let name = Path::new(&path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| us(&d.suggested_file_name()));
-            ui(self.role.win, json!({ "t": "dl", "id": id, "name": name, "path": path, "pct": d.percent_complete(), "got": d.received_bytes(),
+            ui(self.role.win(), json!({ "t": "dl", "id": id, "name": name, "path": path, "pct": d.percent_complete(), "got": d.received_bytes(),
                 "total": d.total_bytes(), "speed": d.current_speed(), "done": done, "dead": dead, "paused": d.is_paused() == 1 }));
         }
     }
@@ -1629,7 +1908,7 @@ wrap_context_menu_handler! {
         }
         fn on_context_menu_command(&self, _b: Option<&mut Browser>, _f: Option<&mut Frame>, params: Option<&mut ContextMenuParams>, cmd: i32, _flags: EventFlags) -> i32 {
             let url = params.map(|p| { let u = us(&p.link_url()); past_youtube(&u, &us(&p.page_url())).unwrap_or(u) }).unwrap_or_default();
-            let (win, id) = (self.role.win, self.role.id);
+            let (win, id) = (self.role.win(), self.role.id);
             match cmd {
                 MENU_EDIT => start_editor(id),
                 50103 | 50120 => { // Chromium's "Save link/image as…"
@@ -1651,7 +1930,7 @@ wrap_command_handler! {
         fn on_chrome_command(&self, _b: Option<&mut Browser>, cmd: i32, _d: WindowOpenDisposition) -> i32 {
             // IDC_NEW_WINDOW, IDC_NEW_INCOGNITO_WINDOW, IDC_NEW_TAB would open stock Chromium windows
             let a = match cmd { 34000 => "window", 34001 => "incognito", 34014 => "tab", _ => return 0 };
-            ui(self.role.win, json!({ "t": "do", "a": a }));
+            ui(self.role.win(), json!({ "t": "do", "a": a }));
             1
         }
     }
@@ -1661,7 +1940,7 @@ wrap_drag_handler! {
     struct PDrag { role: Role }
     impl DragHandler {
         fn on_draggable_regions_changed(&self, _b: Option<&mut Browser>, _f: Option<&mut Frame>, regions: Option<&[DraggableRegion]>) {
-            if let Some(w) = window(self.role.win) {
+            if let Some(w) = window(self.role.win()) {
                 w.set_draggable_regions(regions);
             }
         }
@@ -1716,12 +1995,15 @@ wrap_window_delegate! {
         fn can_maximize(&self, _w: Option<&mut Window>) -> i32 { 1 }
         fn can_minimize(&self, _w: Option<&mut Window>) -> i32 { 1 }
         fn initial_bounds(&self, _w: Option<&mut Window>) -> Rect {
+            if let Some(r) = st(|s| s.adopt.get(&self.win).map(|a| a.1.clone())) {
+                return r;
+            }
             let v = read_json(&profile_dir().join("window.json"));
             let n = |k: &str, d: i64| v[k].as_i64().unwrap_or(d) as i32;
             Rect { x: n("x", 80), y: n("y", 60), width: n("w", 1360).max(480), height: n("h", 860).max(360) }
         }
         fn initial_show_state(&self, _w: Option<&mut Window>) -> ShowState {
-            if read_json(&profile_dir().join("window.json"))["max"] == true { ShowState::MAXIMIZED } else { ShowState::NORMAL }
+            if !st(|s| s.adopt.contains_key(&self.win)) && read_json(&profile_dir().join("window.json"))["max"] == true { ShowState::MAXIMIZED } else { ShowState::NORMAL }
         }
         fn linux_window_properties(&self, _w: Option<&mut Window>, p: Option<&mut LinuxWindowProperties>) -> i32 {
             let Some(p) = p else { return 0 };
@@ -1730,7 +2012,7 @@ wrap_window_delegate! {
         }
         fn on_window_created(&self, w: Option<&mut Window>) {
             let Some(w) = w else { return };
-            st(|s| s.wins.insert(self.win, Win { window: w.clone(), ui: None, ready: false, closing: false, layout: Value::Null, host_ready: false, host_queue: vec![], cast_queue: None, focus: None }));
+            st(|s| s.wins.insert(self.win, Win { window: w.clone(), ui: None, ready: false, closing: false, layout: Value::Null, cast_queue: None, focus: None }));
             let role = Role { kind: Kind::Ui, win: self.win, id: 0 };
             let settings = BrowserSettings { background_color: 0xff0b0d1a, ..Default::default() };
             let v = browser_view_create(Some(&mut PClient::new(role)), Some(&"prizma://ui/".into()), Some(&settings), None, None, Some(&mut UiView::new(0)));
@@ -1752,6 +2034,7 @@ wrap_window_delegate! {
         }
         fn on_window_activation_changed(&self, _w: Option<&mut Window>, active: i32) {
             if active == 1 {
+                st(|s| { s.recent.retain(|w| *w != self.win); s.recent.push(self.win) });
                 refocus(self.win); // the window manager only knows about the outer window
             }
         }
@@ -1759,10 +2042,13 @@ wrap_window_delegate! {
             if let Some(w) = w {
                 ui(self.win, bounds(w));
             }
+            #[cfg(windows)]
+            handles(self.win).into_iter().skip(1).for_each(native::moved);
         }
         fn can_close(&self, w: Option<&mut Window>) -> i32 {
             let Some(w) = w else { return 1 };
             let first = st(|s| s.wins.get_mut(&self.win).is_some_and(|w| !std::mem::replace(&mut w.closing, true)));
+            st(|s| if s.tabs.get(&HOST).is_some_and(|t| t.win == self.win) { s.host_ready = false }); // it goes too: what others want of it now has to wait for the next
             if first && !st(|s| s.incognito) {
                 let (r, max) = (w.bounds_in_screen(), w.is_maximized() == 1);
                 let mut v = read_json(&profile_dir().join("window.json"));
@@ -1777,13 +2063,19 @@ wrap_window_delegate! {
             if st(|s| s.creating.values().any(|w| *w == self.win)) {
                 return 0; // it closes as soon as it is there, and the window after it
             }
+            if st(|s| s.tabs.values().any(|t| t.born == self.win)) {
+                if st(|s| s.husks.insert(self.win, w.clone())).is_none() {
+                    w.hide();
+                    w.remove_all_child_views(); // the interface ends with its view
+                    window_gone(self.win);
+                }
+                return 0;
+            }
             st(|s| s.wins.get(&self.win).and_then(|w| w.ui.clone())).and_then(|b| b.host()).map_or(1, |h| h.try_close_browser())
         }
         fn on_window_destroyed(&self, _w: Option<&mut Window>) {
-            let left = st(|s| { s.wins.remove(&self.win); (s.wins.len(), s.browsers) });
-            if let Some(other) = st(|s| s.wins.keys().min().copied()) {
-                start_backgrounds(other); // this window may have hosted them
-            }
+            window_gone(self.win);
+            let left = st(|s| (s.wins.len() + s.husks.len(), s.browsers));
             if left == (0, 0) {
                 quit_message_loop();
             }
@@ -1801,6 +2093,10 @@ type NativeEvent<'a> = Option<&'a mut sys::MSG>;
 /// Runs the browser, or one of its child processes. `sandbox` comes from the Windows bootstrap.
 pub fn run(sandbox: *mut c_void) -> i32 {
     let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
+    #[cfg(target_os = "linux")]
+    if std::env::args().any(|a| a.starts_with("--type=")) {
+        native::no_core_dump();
+    }
     let args = Args::new();
     let mut app = PApp::new();
     let code = execute_process(Some(args.as_main_args()), Some(&mut app), sandbox.cast());
@@ -1929,6 +2225,9 @@ mod tests {
         assert_eq!(host_of("https://evil.hu/?x=https://youtube.com"), "evil.hu");
         assert_eq!(host_of("about:blank"), "");
         assert!(is_youtube("www.youtube.com") && !is_youtube("notyoutube.com"));
+        let look = |h| look_of(h).map(|l| l.0);
+        assert_eq!((look("m.youtube.com"), look("www.twitch.tv"), look("kick.com")), (Some("youtube"), Some("twitch"), Some("kick")));
+        assert_eq!((look("old.reddit.com"), look("sidekick.com"), look("")), (None, None, None));
         assert_eq!(slug("../Őrült Üveg/.."), "orult-uveg");
     }
 }

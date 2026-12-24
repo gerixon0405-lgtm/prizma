@@ -38,8 +38,8 @@
  "Dark": "Oscuro",
  "Light": "Claro",
  "Accent color": "Color de acento",
- "YouTube in the browser’s style": "YouTube con el estilo del navegador",
- "YouTube gets the browser’s background, glass, colors and animations too.": "YouTube también recibe el fondo, el cristal, los colores y las animaciones del navegador.",
+ "Websites in the browser’s style": "Webs con el estilo del navegador",
+ "YouTube, Twitch, Reddit, Kick and Instagram get the browser’s background, glass, colors and animations too.": "YouTube, Twitch, Reddit, Kick e Instagram también reciben el fondo, el cristal, los colores y las animaciones del navegador.",
  "Background": "Fondo",
  "Font": "Tipo de letra",
  "The name of any installed font": "El nombre de cualquier tipo de letra instalado",
@@ -133,7 +133,7 @@
  "Save page": "Guardar página",
  "Page source": "Código fuente",
  "Developer tools": "Herramientas de desarrollo",
- "YouTube’s original look": "Aspecto original de YouTube",
+ "Websites as they are": "Webs con su aspecto original",
  "Update: {0}": "Actualización: {0}",
  "Check for updates": "Buscar actualizaciones",
  "Unpin": "Desfijar",
@@ -547,5 +547,12 @@
  "Page": "Página",
  "Layers": "Capas",
  "↩ Back to the original page": "↩ Volver a la página original",
- "Shift": "Mayús"
+ "Shift": "Mayús",
+ "Put unused tabs to sleep": "Dormir las pestañas sin usar",
+ "Never": "Nunca",
+ "After 15 minutes": "A los 15 minutos",
+ "After 30 minutes": "A los 30 minutos",
+ "After 2 hours": "A las 2 horas",
+ "They give their memory back, and load again when you open them. Pages that play something, send notifications or hold text you have typed stay awake.": "Liberan su memoria y se vuelven a cargar al abrirlas. Las páginas que reproducen algo, envían notificaciones o contienen texto que has escrito siguen despiertas.",
+ "The page crashed, it was loaded again.": "La página ha fallado y se ha vuelto a cargar."
 }

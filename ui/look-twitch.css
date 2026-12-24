@@ -1,0 +1,36 @@
+/* Twitch in the browser's own glass; look.css has what every site shares */
+html {
+  --color-background-body: transparent !important; --color-background-base: rgb(var(--pz-shade) / .5) !important; --color-background-alt: transparent !important; --color-background-alt-2: rgb(var(--pz-glass) / .1) !important; --color-background-float: rgb(var(--pz-shade) / .8) !important; --color-background-placeholder: var(--pz-soft) !important;
+  --color-background-accent: color-mix(in srgb, var(--pz-accent) 62%, #000) !important; --color-background-accent-alt: color-mix(in srgb, var(--pz-accent) 50%, #000) !important; --color-accent: var(--pz-accent) !important; --color-fill-brand: var(--pz-link) !important; --color-background-range-fill: var(--pz-accent) !important; --color-background-pill: var(--pz-accent) !important;
+  --color-background-button-primary-default: var(--pz-accent) !important; --color-background-button-primary-hover: var(--pz-bright) !important; --color-background-button-primary-active: var(--pz-bright) !important; --color-background-button-brand: var(--pz-accent) !important; --color-text-button-primary: var(--pz-ink) !important; --color-fill-button-primary: var(--pz-ink) !important;
+  --color-background-button-secondary-default: var(--pz-soft) !important; --color-background-button-secondary-hover: var(--pz-over) !important; --color-background-button-secondary-active: var(--pz-over) !important; --color-background-button-text-hover: rgb(var(--pz-glass) / .18) !important; --color-background-button-text-active: var(--pz-over) !important;
+  --color-background-interactable-hover: rgb(var(--pz-glass) / .16) !important; --color-background-interactable-active: var(--pz-over) !important; --color-background-interactable-selected: rgb(var(--pz-glass) / .16) !important; --color-background-interactable-alpha-hover: rgb(var(--pz-glass) / .16) !important; --color-background-interactable-alpha-active: var(--pz-over) !important; --color-background-interactable-alpha-selected: rgb(var(--pz-glass) / .16) !important;
+  --color-background-input: rgb(var(--pz-shade) / .5) !important; --color-background-input-focus: rgb(var(--pz-shade) / .72) !important; --color-border-input: var(--pz-line) !important; --color-border-input-hover: rgb(var(--pz-glass) / .36) !important; --color-border-input-focus: var(--pz-accent) !important; --color-text-input: var(--pz-fg) !important; --color-text-input-placeholder: var(--pz-fg2) !important;
+  --color-background-tag-default: var(--pz-soft) !important; --color-background-tag-hover: var(--pz-over) !important; --color-background-tag-active: var(--pz-over) !important; --color-text-tag: var(--pz-fg) !important;
+  --color-text-base: var(--pz-fg) !important; --color-text-alt: var(--pz-fg2) !important; --color-text-alt-2: var(--pz-fg2) !important; --color-text-label: var(--pz-fg) !important; --color-text-button-secondary: var(--pz-fg) !important; --color-text-button-text: var(--pz-fg) !important; --color-text-button-text-hover: var(--pz-fg) !important; --color-fill-button-icon: var(--pz-fg) !important; --color-fill-button-icon-hover: var(--pz-fg) !important; --color-fill-button-icon-active: var(--pz-fg) !important;
+  --color-text-link: var(--pz-link) !important; --color-text-link-hover: var(--pz-link) !important; --color-text-link-active: var(--pz-link) !important; --color-text-link-focus: var(--pz-link) !important; --color-text-link-visited: var(--pz-link) !important; --color-text-brand: var(--pz-link) !important; --color-border-brand: var(--pz-accent) !important; --color-border-tab-active: var(--pz-accent) !important;
+  --color-border-base: var(--pz-line) !important; --color-border-region: var(--pz-line) !important; --font-base: var(--pz-font) !important; --font-display: var(--pz-font) !important;
+}
+body, #root, #root * { font-family: var(--pz-font); }
+
+/* top bar, side bar */
+.top-nav__menu { background: transparent !important; box-shadow: none !important; position: relative; isolation: isolate; } .top-nav__menu::before { content: ""; position: absolute; z-index: -1; inset: 3px 8px; border-radius: var(--pz-round); background: var(--pz-card); backdrop-filter: var(--pz-frost); box-shadow: var(--pz-rim), 0 8px 26px rgb(0 0 0 / .2); }
+.side-nav, .side-nav > div { background: transparent !important; } .side-nav-card__link, .side-nav-card { border-radius: 12px !important; transition: scale var(--pz-t) var(--pz-ease); } .side-nav-card:hover { scale: 1.03; } .side-nav-card:active { scale: .96; }
+.search-box :is(input, button) { box-shadow: none !important; } .search-box input { border: 1px solid var(--pz-line) !important; }
+
+/* cards */
+.channel-root, .about-section__panel--content, .channel-info-content section > div { background: transparent !important; } /* each channel brings a colour of its own */
+.channel-root__player > div > [style*="scale("] { background: transparent !important; } /* a black box twice the size of the player: Twitch covers its edges */
+.twilight-main article, .carousel-metadata, .about-section__panel, [data-a-target=tw-card], [data-target=directory-page__card-container] { background: var(--pz-card) !important; border-radius: var(--pz-round) !important; box-shadow: var(--pz-rim), 0 8px 24px rgb(0 0 0 / .16) !important; animation: pz-rise var(--pz-t) var(--pz-glide) backwards; }
+#live-channel-stream-information { background: var(--pz-card); } [data-target=directory-page__card-container] { padding: 7px; }
+.twilight-main article { padding: 8px !important; transition: transform var(--pz-t) var(--pz-ease), box-shadow .3s; } .twilight-main article:hover { transform: translateY(-4px) scale(1.015); box-shadow: var(--pz-rim), 0 14px 34px rgb(0 0 0 / .3) !important; } .twilight-main article:active { transform: scale(.98); }
+.twilight-main article :is(img, .tw-aspect, .tw-hover-accent-effect, .tw-hover-accent-effect *) { border-radius: calc(var(--pz-round) - 8px); }
+.carousel-metadata { border-radius: 0 !important; } .carousel-metadata--fadeout { display: none !important; }
+
+/* chat */
+.chat-author__display-name { filter: var(--pz-name); }
+.chat-shell, .stream-chat, .chat-room, .chat-room__content, .channel-root__right-column, .stream-chat-header, .chat-input { background: transparent !important; } .channel-root__right-column { background: var(--pz-card) !important; box-shadow: var(--pz-rim) !important; } .pinned-chat__highlight-card, [class*=highlight-card], .community-highlight { background: rgb(var(--pz-shade) / .86) !important; }
+
+
+/* menus and dialogs */
+[data-popper-placement] { border-radius: 10px; backdrop-filter: var(--pz-frost); }

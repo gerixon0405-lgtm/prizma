@@ -51,7 +51,7 @@ pub fn region(w: i32, h: i32, r: i32, holes: &[(Rc4, i32)]) -> Vec<Rc4> {
 mod os {
     use super::*;
     use libloading::{Library, Symbol};
-    use std::{collections::HashSet, ffi::c_void, sync::{LazyLock, Mutex, OnceLock}};
+    use std::{collections::{HashMap, HashSet}, ffi::c_void, sync::{LazyLock, Mutex, OnceLock}};
     static LIBS: OnceLock<(Library, Library)> = OnceLock::new();
     macro_rules! x {
         ($lib:tt, $name:literal, ($($t:ty),*), $($a:expr),*) => { unsafe {
@@ -77,6 +77,12 @@ mod os {
         x!(0, b"XMapRaised", (D, Handle), d, win);
         x!(0, b"XFlush", (D), d);
     }
+    /// Moves a page into another window, out of sight until it is placed there.
+    pub fn adopt(win: Handle, top: Handle) {
+        x!(0, b"XUnmapWindow", (D, Handle), dpy(), win);
+        x!(0, b"XReparentWindow", (D, Handle, Handle, i32, i32), dpy(), win, top, -20000, 0);
+        x!(0, b"XFlush", (D), dpy());
+    }
     extern "C" fn ignore(_: D, _: *mut c_void) -> i32 {
         0
     }
@@ -91,8 +97,16 @@ mod os {
         x!(0, b"XChangeProperty", (D, Handle, Handle, Handle, i32, i32, *const u8, i32),
             dpy(), win, atom(b"WM_CLASS\0"), atom(b"STRING\0"), 8, 0, class.as_ptr(), class.len() as i32);
     }
+    /// The news that a window has the keyboard. While the keyboard goes from the outer window to a page, X takes away what the page
+    /// had by the pointer before it gives it the real thing; a page that has been told first does not see the gap, and closes no list.
+    fn focus_in(win: Handle) -> [u64; 24] {
+        let mut ev = [0; 24]; // XFocusChangeEvent: type, serial, sent, display, window, mode and detail
+        (ev[0], ev[4], ev[5]) = (9, win as u64, 3 << 32); // FocusIn, NotifyNormal, NotifyNonlinear
+        ev
+    }
     /// Keyboard to this window: Chromium leaves it with the child window that had it last.
     pub fn focus(win: Handle) {
+        x!(0, b"XSendEvent", (D, Handle, i32, i64, *const u64), dpy(), win, 0, 0, focus_in(win).as_ptr());
         x!(0, b"XSetInputFocus", (D, Handle, i32, u64), dpy(), win, 2, 0); // 2 = RevertToParent
         x!(0, b"XFlush", (D), dpy());
     }
@@ -118,36 +132,68 @@ mod os {
             dpy(), top, &mut root, &mut child, q, q.add(1), q.add(2), q.add(3), &mut mask);
         child
     }
+    static KEYS: LazyLock<Mutex<HashMap<Handle, Handle>>> = LazyLock::new(Default::default);
+    /// Which page owns the keyboard in a window, if any; see `watch`.
+    pub fn keys(top: Handle, page: Option<Handle>) {
+        let mut all = KEYS.lock().unwrap();
+        match page {
+            Some(page) => all.insert(top, page),
+            None => all.remove(&top),
+        };
+    }
+    /// A page that crashes must end at once. The system would first write all its memory to the disk, for a minute or more, with the page
+    /// frozen on the screen and nobody told. 1 is what switches that off when a program collects the dumps; 0 does not.
+    pub fn no_core_dump() {
+        unsafe extern "C" {
+            fn setrlimit(what: i32, limit: *const [u64; 2]) -> i32;
+        }
+        unsafe { setrlimit(4, &[1, 1]) }; // RLIMIT_CORE
+    }
+    static TOPS: LazyLock<Mutex<HashSet<Handle>>> = LazyLock::new(Default::default);
     static PLACED: LazyLock<Mutex<HashSet<Handle>>> = LazyLock::new(Default::default);
     /// Resizing makes Chromium's GPU process open a new drawing surface in the window, above the tabs.
-    /// This sends every such surface to the bottom, on a connection and thread of its own.
+    /// This sends every such surface to the bottom, on a connection and thread of its own. And whenever the window
+    /// itself gets the keyboard, which the window manager gives it at every click, it hands that to its page at once: a drop-down list
+    /// that opens while the page is without it closes again.
     pub fn watch(top: Handle) {
+        TOPS.lock().unwrap().insert(top);
         std::thread::spawn(move || unsafe {
             let Ok(x) = Library::new("libX11.so.6") else { return };
             let open: Symbol<unsafe extern "C" fn(*const u8) -> D> = x.get(b"XOpenDisplay").unwrap();
             let select: Symbol<unsafe extern "C" fn(D, Handle, std::ffi::c_long) -> i32> = x.get(b"XSelectInput").unwrap();
             let next: Symbol<unsafe extern "C" fn(D, *mut u64) -> i32> = x.get(b"XNextEvent").unwrap();
             let lower: Symbol<unsafe extern "C" fn(D, Handle) -> i32> = x.get(b"XLowerWindow").unwrap();
+            let focus: Symbol<unsafe extern "C" fn(D, Handle, i32, u64) -> i32> = x.get(b"XSetInputFocus").unwrap();
+            let tell: Symbol<unsafe extern "C" fn(D, Handle, i32, i64, *const u64) -> i32> = x.get(b"XSendEvent").unwrap();
+            let flush: Symbol<unsafe extern "C" fn(D) -> i32> = x.get(b"XFlush").unwrap();
             let close: Symbol<unsafe extern "C" fn(D) -> i32> = x.get(b"XCloseDisplay").unwrap();
             let d = open(std::ptr::null());
             if d.is_null() {
                 return;
             }
-            select(d, top, 1 << 17 | 1 << 19); // StructureNotify, SubstructureNotify
-            let mut ev = [0u64; 24]; // XEvent; all of these keep the window in the sixth slot
+            select(d, top, 1 << 17 | 1 << 19 | 1 << 21); // StructureNotify, SubstructureNotify, FocusChange
+            let mut ev = [0u64; 24]; // XEvent; all of these keep the window in the sixth slot, but FocusIn its mode and detail
             loop {
                 next(d, ev.as_mut_ptr());
                 match (ev[0] as i32, ev[5] as Handle) {
                     (17, w) if w == top => break, // DestroyNotify
+                    (9, how) if how as u32 == 0 && how >> 32 <= 4 => if let Some(page) = KEYS.lock().unwrap().get(&top) { // FocusIn: a real one, not by the pointer
+                        tell(d, *page, 0, 0, focus_in(*page).as_ptr());
+                        focus(d, *page, 2, 0);
+                        flush(d);
+                    },
                     (16 | 19 | 21, w) if w != top && !PLACED.lock().unwrap().contains(&w) => _ = lower(d, w), // Create, Map, Reparent
                     _ => {}
                 }
             }
             close(d);
+            TOPS.lock().unwrap().remove(&top);
+            KEYS.lock().unwrap().remove(&top);
         });
     }
     /// Calls `f` (on its own thread) after every mouse click. X11 gives a child window the keyboard by
-    /// hovering, so Chromium cannot tell us about the click that should really move the focus.
+    /// hovering, so Chromium cannot tell us about the click that should really move the focus. The page under the
+    /// pointer has it by then: from the moment the button goes down, or a list that opens there would close at once.
     pub fn on_click(f: fn()) {
         #[repr(C)]
         struct Mask(i32, i32, *const u8);
@@ -164,21 +210,42 @@ mod os {
             let free: Symbol<unsafe extern "C" fn(D, *mut Cookie)> = x.get(b"XFreeEventData").unwrap();
             let version: Symbol<unsafe extern "C" fn(D, *mut i32, *mut i32) -> i32> = xi.get(b"XIQueryVersion").unwrap();
             let select: Symbol<unsafe extern "C" fn(D, Handle, *const Mask, i32) -> i32> = xi.get(b"XISelectEvents").unwrap();
+            let under: Symbol<unsafe extern "C" fn(D, Handle, *mut Handle, *mut Handle, *mut i32, *mut i32, *mut i32, *mut i32, *mut u32) -> i32> = x.get(b"XQueryPointer").unwrap();
+            let tell: Symbol<unsafe extern "C" fn(D, Handle, i32, i64, *const u64) -> i32> = x.get(b"XSendEvent").unwrap();
+            let focus: Symbol<unsafe extern "C" fn(D, Handle, i32, u64) -> i32> = x.get(b"XSetInputFocus").unwrap();
+            let flush: Symbol<unsafe extern "C" fn(D) -> i32> = x.get(b"XFlush").unwrap();
             let d = open(std::ptr::null());
             if d.is_null() || version(d, &mut 2, &mut 2) != 0 {
                 return;
             }
-            // XI_RawButtonRelease = 16; moving the focus between press and release would break the page's click
-            let bits = [0u8, 0, 1];
+            let bits = [0u8, 0x80, 1]; // XI_RawButtonPress = 15, XI_RawButtonRelease = 16
             select(d, root(d), &Mask(1, 3, bits.as_ptr()), 1); // 1 = XIAllMasterDevices
             let mut ev = [0u64; 24]; // XEvent
             loop {
                 let c = ev.as_mut_ptr().cast::<Cookie>();
                 next(d, c);
                 if get(d, c) != 0 {
-                    let button = (*(*c).7).9;
+                    let (down, button) = ((*c).5 == 15, (*(*c).7).9);
                     free(d, c);
-                    if button <= 3 { f() } // the rest is the wheel
+                    if button > 3 {
+                        continue; // the wheel
+                    }
+                    if !down {
+                        f();
+                        continue;
+                    }
+                    let tops: Vec<Handle> = TOPS.lock().unwrap().iter().copied().collect();
+                    for top in tops {
+                        let (mut root, mut page): (Handle, Handle) = (0, 0);
+                        let (mut p, mut mask) = ([0i32; 4], 0u32);
+                        let q = p.as_mut_ptr();
+                        under(d, top, &mut root, &mut page, q, q.add(1), q.add(2), q.add(3), &mut mask);
+                        if page != 0 && PLACED.lock().unwrap().contains(&page) && KEYS.lock().unwrap().insert(top, page) != Some(page) {
+                            tell(d, page, 0, 0, focus_in(page).as_ptr());
+                            focus(d, page, 2, 0);
+                            flush(d);
+                        }
+                    }
                 }
             }
         });
@@ -221,6 +288,17 @@ mod os {
             SetWindowRgn(win.0.cast(), rgn, 1); // the window owns rgn from here
             SetWindowPos(win.0.cast(), std::ptr::null_mut(), b.x, b.y, b.w, b.h, SWP_NOACTIVATE | SWP_SHOWWINDOW); // null = HWND_TOP
         }
+        moved(win);
+    }
+    /// Windows does not tell a page that the window around it has moved: its drop-down lists would open where it was before.
+    pub fn moved(win: Handle) {
+        unsafe { SendMessageW(win.0.cast(), WM_MOVE, 0, 0) };
+    }
+    pub fn adopt(win: Handle, top: Handle) {
+        unsafe {
+            ShowWindow(win.0.cast(), SW_HIDE);
+            SetParent(win.0.cast(), top.0.cast());
+        }
     }
     pub fn init() {}
     pub fn focus(win: Handle) {
@@ -236,11 +314,18 @@ mod os {
     pub fn hide(win: Handle) {
         unsafe { ShowWindow(win.0.cast(), SW_HIDE) };
     }
+    /// Where the pointer is, and whether a button is held down.
+    pub fn pointer() -> (i32, i32, bool) {
+        use windows_sys::Win32::{Foundation::POINT, UI::Input::KeyboardAndMouse::*};
+        let mut p = POINT { x: 0, y: 0 };
+        unsafe { GetCursorPos(&mut p) };
+        (p.x, p.y, [VK_LBUTTON, VK_RBUTTON].iter().any(|b| unsafe { GetAsyncKeyState(*b as i32) } < 0)) // the user may have swapped them
+    }
     pub fn destroy(win: usize) {
         unsafe { DestroyWindow(win as _) };
     }
 }
-pub use os::{focus, focus_elsewhere, has_focus, hide, init, place};
+pub use os::{adopt, focus, focus_elsewhere, has_focus, hide, init, place};
 
 /// Ends the process at once, without the clean-up that may be what hangs.
 pub fn exit() {
@@ -258,9 +343,9 @@ pub fn exit() {
     }
 }
 #[cfg(windows)]
-pub use os::destroy;
+pub use os::{destroy, moved, pointer};
 #[cfg(target_os = "linux")]
-pub use os::{name, on_click, under_pointer, watch};
+pub use os::{keys, name, no_core_dump, on_click, under_pointer, watch};
 
 #[cfg(test)]
 mod tests {

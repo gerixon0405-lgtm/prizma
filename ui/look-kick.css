@@ -1,0 +1,22 @@
+/* Kick in the browser's own glass; look.css has what every site shares */
+html {
+  --edge-color-surface-bg-lowest: transparent !important; --edge-color-surface-bg-default: rgb(var(--pz-shade) / .5) !important; --edge-color-surface-bg-highest: var(--pz-soft) !important; --edge-color-surface-bg-overlay: rgb(var(--pz-shade) / .8) !important; --edge-color-surface-bg-overlay-highest: rgb(var(--pz-shade) / .8) !important; --edge-color-surface-bg-sunken: rgb(var(--pz-shade) / .5) !important;
+  --edge-color-surface-fg-default: var(--pz-fg) !important; --edge-color-surface-fg-subtle: var(--pz-fg2) !important; --edge-color-surface-fg-brand: var(--pz-link) !important; --edge-color-surface-fg-nontext: rgb(var(--pz-glass) / .4) !important; --edge-color-surface-fg-decorative: var(--pz-line) !important;
+  --edge-color-brand-bg-default: var(--pz-accent) !important; --edge-color-brand-fg-default: var(--pz-ink) !important; --edge-color-neutral-bg-default: var(--pz-soft) !important; --edge-color-neutral-fg-default: var(--pz-fg) !important; --edge-color-neutral-fg-subtle: var(--pz-fg2) !important; --edge-color-neutralInverse-bg-default: var(--pz-fg) !important; --edge-color-neutralInverse-fg-default: rgb(var(--pz-shade)) !important;
+  --edge-color-state-hovered: rgb(var(--pz-glass) / .14) !important; --edge-color-state-pressed: var(--pz-over) !important; --edge-color-state-activated: rgb(var(--pz-glass) / .16) !important;
+}
+body, body * { font-family: var(--pz-font); }
+
+/* top bar, side bar: the name of a class is the job it does here, what is hung on data- marks and ids lasts longer */
+.progressive-blur, [class~="group/ambient"], canvas[class*="blur"] { display: none !important; } /* its fades and the glow round the film are made for a black page */ header.fixed { isolation: isolate; } header.fixed::before { content: ""; position: absolute; z-index: -1; inset: 8px 10px 6px; border-radius: var(--pz-round); background: var(--pz-card); backdrop-filter: var(--pz-frost); box-shadow: var(--pz-rim), 0 8px 26px rgb(0 0 0 / .2); }
+[data-testid^=sidebar-] { border-radius: 12px !important; transition: scale var(--pz-t) var(--pz-ease); } [data-testid^=sidebar-]:hover { scale: 1.03; } [data-testid^=sidebar-]:active { scale: .96; }
+
+/* cards */
+[class~="group/card"], #main-container aside { background: var(--pz-card) !important; border-radius: var(--pz-round) !important; box-shadow: var(--pz-rim), 0 8px 24px rgb(0 0 0 / .16) !important; }
+[class~="group/card"] { padding: 8px; box-sizing: border-box; animation: pz-rise var(--pz-t) var(--pz-glide) backwards; transition: transform var(--pz-t) var(--pz-ease), box-shadow .3s; } [class~="group/card"]:hover { transform: translateY(-4px) scale(1.015); box-shadow: var(--pz-rim), 0 14px 34px rgb(0 0 0 / .3) !important; } [class~="group/card"]:active { transform: scale(.98); }
+
+/* menus and dialogs */
+:is([role=dialog], [role=menu], [role=listbox]):not([class*=bg-transparent]) { backdrop-filter: var(--pz-frost); border-radius: var(--pz-round); }
+
+/* chat: names have colours for a dark page only */
+#channel-chatroom { background: var(--pz-card); border-radius: var(--pz-round); box-shadow: var(--pz-rim); overflow: hidden; } #chatroom-messages button[style*=color] { filter: var(--pz-name); } #chatroom-messages [class*=text-white] { color: var(--pz-fg2) !important; }

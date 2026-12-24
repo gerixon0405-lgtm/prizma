@@ -75,7 +75,7 @@ const SCHEMA = [
   ['Appearance', 'brush', [
     { type: 'lang', n: 'Language', s: 'Websites and the engine’s own pages follow after a restart.' },
     { k: 'theme', n: 'Theme', d: 'aurora', a: 'theme', type: 'theme' }, { k: 'mode', n: 'Brightness', d: 'dark', a: 'mode', opts: { dark: 'Dark', light: 'Light' } }, { k: 'accent', n: 'Accent color', d: '#7c9cff', v: '--accent', type: 'color' },
-    { k: 'yt', get hide() { return S.set.theme === 'goryon'; }, n: 'YouTube in the browser’s style', d: false, s: 'YouTube gets the browser’s background, glass, colors and animations too.' },
+    { k: 'yt', get hide() { return S.set.theme === 'goryon'; }, n: 'Websites in the browser’s style', d: false, s: 'YouTube, Twitch, Reddit, Kick and Instagram get the browser’s background, glass, colors and animations too.' },
     { k: 'wall', n: 'Background', d: '', type: 'wall', tall: 1 }, { k: 'font', n: 'Font', d: '', type: 'text', s: 'The name of any installed font', ph: 'System default' }, { k: 'zoom', n: 'Interface size', d: 1, late: 1, min: .8, max: 1.5, step: .05, u: '×' }]],
   ['Glass effect', 'eye', [
     { k: 'lens', n: 'Refraction', d: 26, min: 0, max: 80, u: '', s: 'How much the edge of the glass bends the picture behind it' }, { k: 'blur', n: 'Blur', d: 8, v: '--blur', min: 0, max: 50, u: 'px' }, { k: 'tint', n: 'Glass density', d: 14, v: '--tint', min: 0, max: 80, u: '%' }, { k: 'sat', n: 'Color saturation', d: 170, v: '--sat', min: 50, max: 300, u: '%' },
@@ -92,43 +92,84 @@ const SCHEMA = [
   ['Keys', 'key', [{ k: 'keys', n: '', d: {}, type: 'keys', tall: 1 }]],
   ['Friends', 'friends', [{ type: 'friends', tall: 1 }]],
   ['Profiles', 'user', [{ type: 'profiles', tall: 1 }]],
-  ['Advanced', 'code', [{ k: 'css', n: 'Custom CSS for the interface', d: '', type: 'css', tall: 1, s: 'You can rewrite anything about the browser’s look with it' }, { k: 'hwvideo', get hide() { return S.windows; }, n: 'Hardware video decoding on Linux', d: false, s: 'Easier on the processor, but playback may crash on machines with two graphics cards. Takes effect after a restart.' }, { type: 'io', n: 'Save and load settings', tall: 1 }, { type: 'intro', n: 'Introduction' }, { type: 'engine', n: 'The engine’s own settings', s: 'Passwords, cookies, permissions, storage' }]],
+  ['Advanced', 'code', [{ k: 'css', n: 'Custom CSS for the interface', d: '', type: 'css', tall: 1, s: 'You can rewrite anything about the browser’s look with it' }, { k: 'nap', n: 'Put unused tabs to sleep', d: '30', opts: { 0: 'Never', 15: 'After 15 minutes', 30: 'After 30 minutes', 120: 'After 2 hours' }, s: 'They give their memory back, and load again when you open them. Pages that play something, send notifications or hold text you have typed stay awake.' }, { k: 'hwvideo', get hide() { return S.windows; }, n: 'Hardware video decoding on Linux', d: false, s: 'Easier on the processor, but playback may crash on machines with two graphics cards. Takes effect after a restart.' }, { type: 'io', n: 'Save and load settings', tall: 1 }, { type: 'intro', n: 'Introduction' }, { type: 'engine', n: 'The engine’s own settings', s: 'Passwords, cookies, permissions, storage' }]],
   ['Code', 'star', [{ type: 'secret', n: 'Code entry', s: 'If you know a secret code, type it here', tall: 1 }]],
 ];
 const ITEMS = SCHEMA.flatMap(s => s[2]).filter(i => i.k), DEF = Object.fromEntries(ITEMS.map(i => [i.k, i.d]));
 
-function apply() {
-  const b = document.body, r = document.documentElement;
+/** Puts the settings into effect; `k`: only this one has changed. */
+function apply(k) {
+  const b = document.body, r = document.documentElement, gory = S.set.theme === 'goryon';
+  r.dataset.theme = S.set.theme; r.dataset.mode = gory ? 'light' : S.incognito ? 'dark' : S.set.mode; // both on <html>, where their colours flow from one into the other
   for (const i of ITEMS) {
-    const x = S.set[i.k];
+    let x = S.set[i.k]; if (i.k === 'tint' && r.dataset.mode === 'light') x += 20; // white glass needs more of it to be seen
     if (i.v) r.style.setProperty(i.v, i.type === 'color' ? x : x + (i.u === '×' ? '' : i.u));
-    if (i.a) b.dataset[i.k] = x === true ? 'on' : x === false ? 'off' : x;
+    if (i.a && i.k !== 'mode') b.dataset[i.k] = x === true ? 'on' : x === false ? 'off' : x;
   }
-  const gory = S.set.theme === 'goryon', mode = S.incognito ? 'dark' : S.set.mode; r.dataset.theme = S.set.theme; b.dataset.mode = mode; r.dataset.mode = gory ? 'light' : mode; // the page background lives on <html>
-  // dark letters need a light wallpaper
-  for (const n of [0, 1, 2, 3, 4]) mode === 'light' && !gory ? b.style.setProperty('--b' + n, `color-mix(in srgb, ${getComputedStyle(r).getPropertyValue('--b' + (n || 1))}, #fff ${n ? 45 : 84}%)`) : b.style.removeProperty('--b' + n);
   r.style.setProperty('--font', S.set.font ? `"${S.set.font.replace(/["\\]/g, '')}", system-ui, sans-serif` : ''); if (!S.set.font) r.style.removeProperty('--font');
   $('#user').textContent = S.set.css;
-  const pic = S.set.wall === 'img' ? S.wallpaper : '', w = $('#wall');
-  w.classList.toggle('pic', !!S.set.wall); w.style.background = pic ? `center/cover url("${pic}")` : S.set.wall && S.set.wall !== 'img' ? S.set.wall : '';
-  if (S.set.theme === 'goryon') { w.classList.add('pic'); w.style.background = ''; }
-  send('zoom', { z: S.set.zoom }); look();
-  toolbar(); rail(); goryonWall(); syncKeys(); relens(); layout();
+  if (!k || k === 'theme' || k === 'wall') { wallpaper(gory); goryonWall(); }
+  if (!k) { S.zoomed = S.set.zoom; send('zoom', { z: S.zoomed }); } look();
+  if (!k || ['bar', 'off', 'theme'].includes(k)) toolbar(); if (!k || k === 'theme') rail(); syncKeys(); relens(); layout();
+  if (!k) setTimeout(() => r.classList.add('up'), 400);
 }
-/** How YouTube should look: the Goryon theme, the browser's own glass over the same wallpaper, or as it is. */
+function wallpaper(gory) {
+  const w = $('#wall'), pic = S.set.wall === 'img' ? S.wallpaper : '', key = gory ? 'goryon' : S.set.wall && S.set.wall + (pic?.length || '');
+  if (w.key !== undefined && w.key !== key && pace()) { // the one before stays on top and fades
+    const old = w.cloneNode(true), at = $$('i', w).map(i => i.getAnimations()[0]?.currentTime); old.removeAttribute('id'); w.after(old);
+    $$('i', old).forEach((i, n) => { const a = i.getAnimations()[0]; if (a && at[n] != null) a.currentTime = at[n]; }); old.animate([{}, { opacity: 0 }], { duration: pace() * 1.2, easing: 'ease' }).finished.then(() => old.remove());
+  }
+  w.key = key; w.classList.toggle('pic', gory || !!S.set.wall); w.style.background = gory ? '' : pic ? `center/cover url("${pic}")` : S.set.wall && S.set.wall !== 'img' ? S.set.wall : '';
+}
+/** How long things move, in ms. */
+const pace = () => matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : ({ none: 0, slide: 320, fade: 220 }[S.set.anim] ?? 550) / S.set.speed;
+/** Reads styles as they will be when the colours have arrived. */
+const settled = f => { const l = document.documentElement.getAnimations().map(a => [a, a.currentTime]); for (const [a] of l) a.currentTime = a.effect.getComputedTiming().endTime - .01; const v = f(); for (const [a, t] of l) a.currentTime = t; return v; };
+/** Runs a change of the layout, then lets every part travel there from where it was seen before. */
+let trip = 0, trips = 0; const arrive = () => { trip = 0; document.body.classList.remove('trip'); relens(); layout(); };
+function shift(change, parts = '#toolbar, #rail, #stage, #winctl, #pill, .tab:not(.bye), #plus') {
+  const my = trip = ++trips, ms = pace(), rects = () => new Map((parts ? $$(parts) : []).map(e => [e, e.getBoundingClientRect()])), from = rects(), p = $('#pill');
+  for (const e of from.keys()) for (const a of e.getAnimations()) if (a.id === 'trip') a.cancel();
+  document.body.classList.add('trip'); change(); p.style.transition = 'none'; pill(); const to = rects(); p.style.transition = '';
+  const easing = getComputedStyle(document.body).getPropertyValue('--glide').trim(), runs = parts ? [] : [new Promise(f => setTimeout(f, ms))], tall = e => /rail|stage|main|side|split/.test(e.id); // the height of the others would push the rows below
+  if (ms) for (const [e, b] of to) {
+    const a = from.get(e); if (!b.width || a && ['x', 'y', 'width', 'height'].every(k => Math.abs(a[k] - b[k]) < .5)) continue;
+    runs.push(e.animate(a?.width ? [{ translate: `${a.x - b.x}px ${a.y - b.y}px`, width: a.width + 'px', ...(tall(e) ? { height: a.height + 'px' } : {}) }, { translate: '0 0', width: b.width + 'px', ...(tall(e) ? { height: b.height + 'px' } : {}) }] : [{ opacity: 0, scale: .8 }, {}], { duration: ms, easing, id: 'trip' }).finished);
+  }
+  Promise.allSettled(runs).then(() => my === trip && arrive());
+}
+/** The interface grows or shrinks in small steps. */
+function zoomTo(z) {
+  const from = S.zoomed, t0 = performance.now(), my = trip = ++trips, ms = pace() * .7;
+  (function step() { if (my !== trip) return; const k = ms ? Math.min(1, (performance.now() - t0) / ms) : 1; send('zoom', { z: S.zoomed = from + (z - from) * (1 - (1 - k) ** 3) }); k < 1 ? setTimeout(step, 24) : arrive(); })();
+}
+/** The websites that can wear the browser's style, see LOOKS in lib.rs. */
+const styled = u => /^https:\/\/(([\w-]+\.)*youtube\.com|(www\.)?(twitch\.tv|reddit\.com|kick\.com|instagram\.com))\//.test(u);
+/** How those websites should look: in the browser's own glass over the same wallpaper (YouTube has a Goryon theme of its own), or as they are. */
 let blobs = [], soft = {};
 function look() {
-  const kind = S.set.theme === 'goryon' ? 'goryon' : S.set.yt ? 'glass' : ''; if (kind !== 'glass') return send('look', { look: kind ? { kind, dark: false } : null });
-  const c = getComputedStyle(document.body), anim = S.set.anim, v = {}; for (const k of ['b0', 'b1', 'b2', 'b3', 'b4', 'fg', 'fg2', 'ink', 'accent', 'glass', 'shade', 'blur', 'sat', 'round', 'font', 'ease', 'glide']) v['--pz-' + k] = c.getPropertyValue('--' + k).trim();
-  const ms = anim === 'none' ? 0 : { slide: 320, fade: 220 }[anim] ?? 550; Object.assign(v, { '--pz-lit': S.set.rim ?? .6, '--pz-ms': ms / S.set.speed, '--pz-t': ms / S.set.speed + 'ms', '--pz-far': anim === 'fade' ? '0px' : '26px', '--pz-from': anim === 'spring' ? 'scale(.72,.5)' : 'translateY(-10px)' });
+  const kind = S.set.theme === 'goryon' ? 'goryon' : S.set.yt ? 'glass' : ''; if (!kind) return send('look', { look: null });
+  const c = getComputedStyle(document.body), anim = S.set.anim, v = {}, ms = pace(); settled(() => { for (const k of ['b0', 'b1', 'b2', 'b3', 'b4', 'fg', 'fg2', 'ink', 'accent', 'glass', 'shade', 'blur', 'sat', 'round', 'font', 'ease', 'glide']) v['--pz-' + k] = c.getPropertyValue('--' + k).trim(); });
+  Object.assign(v, { '--pz-lit': S.set.rim ?? .6, '--pz-ms': ms, '--pz-t': ms + 'ms', '--pz-far': anim === 'fade' ? '0px' : '26px', '--pz-from': anim === 'spring' ? 'scale(.72,.5)' : 'translateY(-10px)' });
   if (S.set.wall) blobs = []; else if (document.body.classList.contains('web') || !blobs.length) blobs = $$('#wall i').map(i => { const r = i.getBoundingClientRect(), m = new DOMMatrix(getComputedStyle(i).transform); return [r.x + r.width / 2, r.y + r.height / 2, i.offsetWidth / 2 * Math.hypot(m.a, m.b)].map(Math.round); }); // they stand still while a page covers them
   if (S.set.wall === 'img' && soft.of !== S.wallpaper) { soft = { of: S.wallpaper }; const i = new Image(); i.src = S.wallpaper; i.decode().then(() => { const k = 900 / i.width, d = h('canvas', { width: 900, height: Math.round(i.height * k) }), x = d.getContext('2d'); x.filter = 'blur(4px)'; x.drawImage(i, 0, 0, d.width, d.height); soft.url = d.toDataURL('image/webp', .8); look(); }, () => {}); }
   const at = e => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y }; };
-  send('look', { look: { kind, dark: S.set.mode !== 'light', vars: v, wall: { w: innerWidth, h: innerHeight, k: devicePixelRatio, ...at($('#main')), side: S.side ? { id: S.side, ...at($('#side')) } : null, bg: S.set.wall === 'img' ? soft.url ? `center/cover url("${soft.url}")` : '' : S.set.wall, blobs } } });
+  let bg = S.set.wall === 'img' ? soft.url ? `center/cover url("${soft.url}")` : '' : S.set.wall;
+  if (kind === 'goryon') { const s = $('#splat').cloneNode(); s.append($('#splat path').cloneNode()); /* without the rays: they would run through the text */ s.setAttribute('width', 1600); s.setAttribute('height', 900); bg = `center/cover url("data:image/svg+xml,${encodeURIComponent(new XMLSerializer().serializeToString(s))}")`; Object.assign(v, { '--pz-rim': '0 0 0 2.5px #111', '--pz-card': '#ff0d' }); }
+  send('look', { look: { kind, dark: document.documentElement.dataset.mode !== 'light', vars: v, wall: { w: innerWidth, h: innerHeight, k: devicePixelRatio, ...at($('#main')), side: S.side ? { id: S.side, ...at($('#side')) } : null, bg, blobs } } });
 }
 const lookSoon = debounce(look, 120);
 const persist = debounce(() => store('settings', S.set), 300);
-function setOpt(k, v) { S.set[k] = v; persist(); apply(); if (['clock', 'hello', 'name', 'finder', 'tiles', 'theme'].includes(k)) refreshStart(); }
+function setOpt(k, v) {
+  S.set[k] = v; persist(); const go = () => apply(k); k === 'dock' ? shift(go, '#main, #side, #split') : k === 'compact' ? shift(go, '') : ['tabs', 'rail', 'tabw', 'gap'].includes(k) ? shift(go) : go(); if (k === 'zoom') zoomTo(v);
+  if (['clock', 'hello', 'name', 'finder', 'tiles', 'theme'].includes(k)) refreshStart();
+  for (const e of $$('.opt[data-k]')) fold(e, !!ITEMS.find(i => i.k === e.dataset.k).hide);
+}
+/** Options that only make sense with others come and go without a jump. */
+function fold(e, hide) {
+  if (e.hidden === hide) return; e.hidden = false; const to = { height: e.offsetHeight + 'px', opacity: 1, overflow: 'hidden' };
+  e.animate([{ height: 0, opacity: 0, paddingBlock: 0, overflow: 'hidden' }, to], { duration: pace() * .7, easing: 'ease', direction: hide ? 'reverse' : 'normal' }).finished.then(() => { e.hidden = hide; });
+}
 const syncKeys = () => send('keys', { list: Object.keys(ACT).map(a => S.set.keys[a] ?? ACT[a][1]).filter(Boolean).concat([1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => 'ctrl+' + n), 'f5', popped() ? ['escape'] : []) });
 
 // ---------------------------------------------------------------- liquid glass lens
@@ -146,7 +187,7 @@ function lensMap(w, h, r) {
   x.putImageData(img, 0, 0); return c;
 }
 const lensed = new Map(); let lensN = 0;
-const lensWatch = new ResizeObserver(es => es.forEach(e => lens(e.target)));
+const lensWatch = new ResizeObserver(es => trip || es.forEach(e => lens(e.target))); // on a trip every frame has another size
 async function lens(el) {
   const w = el.offsetWidth, hh = el.offsetHeight, r = parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0, key = [w, hh, r, S.set.lens].join();
   let L = lensed.get(el); if (L?.key === key || !w || !hh) return;
@@ -164,7 +205,7 @@ addEventListener('pointermove', e => { if (S.set.glow) for (const el of $$('.gla
 
 // ---------------------------------------------------------------- layout of the native page windows
 let queued = false, last = '';
-const layout = () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; sendLayout(); }); } };
+const layout = () => { if (!queued && !trip) { queued = true; requestAnimationFrame(() => { queued = false; sendLayout(); }); } };
 function sendLayout() {
   const k = devicePixelRatio, px = (r, pad = 0) => ({ x: (r.x - pad) * k, y: (r.y - pad) * k, w: (r.width + 2 * pad) * k, h: (r.height + 2 * pad) * k });
   const main = cur(), side = tabOf(S.side), round = document.body.classList.contains('full') ? 0 : S.set.page * k, panes = [];
@@ -175,8 +216,12 @@ function sendLayout() {
   const slot = $('.pop:not(.hold) .slot.ready'); if (slot && POP.ext) panes.push({ id: POP.ext, r: 10 * k, ...px(slot.getBoundingClientRect()) });
   // offsets, not client rects: the opening animation scales them
   const box = e => new DOMRect(e.offsetLeft, e.offsetTop, e.offsetWidth, e.offsetHeight);
-  const holes = $$('.pop:not(.hold)').map(p => ({ r: 30 * k, ...px(box(p), 14) })).concat($$('.toast').map(t => ({ r: 22 * k, ...px(t.getBoundingClientRect()) })));
-  const msg = { panes: placed = held?.panes || panes, holes: held && !held.bare ? [{ x: 0, y: 0, w: innerWidth * k, h: innerHeight * k, r: 0 }] : holes }, j = JSON.stringify(msg); if (j !== last) { last = j; send('layout', msg); if (S.set.yt) lookSoon(); }
+  // room to swing while it opens; after that only its smooth edge, as the picture around it is always a frame behind the page
+  const wide = p => S.set.theme === 'goryon' || p.getAnimations().some(a => a.playState === 'running');
+  const holes = $$('.pop:not(.hold)').map(p => wide(p) ? { r: 30 * k, ...px(box(p), 14) } : { r: (S.set.round + 1) * k, ...px(box(p), 1) }).concat($$('.toast').map(t => ({ r: 22 * k, ...px(t.getBoundingClientRect()) })));
+  follow(holes.length && !held ? panes.map(p => p.id).filter(id => id !== POP.ext) : []);
+  const s = $('#tabbar').getBoundingClientRect(), z = S.set.zoom, strip = { x: s.x * z, y: s.y * z, w: s.width * z, h: s.height * z }; // where another window's tab can be dropped
+  const msg = { strip, panes: placed = held?.panes || panes, holes: held && !held.bare ? [{ x: 0, y: 0, w: innerWidth * k, h: innerHeight * k, r: 0 }] : holes }, j = JSON.stringify(msg); if (j !== last) { last = j; send('layout', msg); if (S.set.yt || S.set.theme === 'goryon') lookSoon(); }
 }
 // X11 tells the new size before the new state, and a window that opens maximized is ready before this page
 let settle; const askBounds = () => { clearTimeout(settle); settle = setTimeout(() => send('win', { a: 'bounds' }), 200); }; addEventListener('resize', askBounds); askBounds();
@@ -189,7 +234,13 @@ function freeze() {
   my.all = left.size ? new Promise(f => my.ok = f) : Promise.resolve(); my.done = Promise.race([my.all, new Promise(f => setTimeout(f, 300))]); for (const id of left) send('shot', { id });
   setTimeout(thaw, 800); return my.done;
 }
-const thaw = () => { if (!popped() && !held) for (const p of $$('.pane')) p.style.backgroundImage = ''; };
+const thaw = () => { if (!popped() && !held) for (const p of $$('.pane')) { p.style.backgroundImage = ''; if (!live.size) $('canvas', p)?.remove(); } };
+/** A still would stay behind when the page moves under an open menu: these pages keep sending pictures until the glass is gone. */
+const live = new Set();
+function follow(ids) {
+  for (const id of live) if (!ids.includes(id)) { live.delete(id); send('live', { id }); setTimeout(thaw, 150); }
+  for (const id of ids) if (!live.has(id)) { live.add(id); send('live', { id, on: true }); }
+}
 
 // ---------------------------------------------------------------- tabs
 function drawTab(t) {
@@ -254,23 +305,33 @@ function drawPanes() {
   for (const [q, id] of [['#main', S.active], ['#side', S.side]]) {
     const p = $(q), t = tabOf(id); p.hidden = !t; if (!t) { p.replaceChildren(); continue; }
     const key = t.kind + t.id + !!t.live; if (p.dataset.key === key) continue; p.dataset.key = key; p.style.backgroundImage = '';
-    p.replaceChildren(t.kind === 'start' ? startPage() : t.kind === 'settings' ? settingsPage() : t.kind === 'intro' ? introPage() : t.kind === 'room' ? R?.view || '' : t.kind === 'watch' ? R?.screen.el || '' : t.live ? '' : h('div.wait', null, h('span.spin')));
+    p.replaceChildren(t.kind === 'start' ? startPage(!$('.start', p)) : t.kind === 'settings' ? settingsPage(!$('.set', p)) : t.kind === 'intro' ? introPage() : t.kind === 'room' ? R?.view || '' : t.kind === 'watch' ? R?.screen.el || '' : t.live ? '' : h('div.wait', null, h('span.spin')));
   }
   $('#split').hidden = !tabOf(S.side); relens(); layout(); if (R?.screen.video.srcObject) R.screen.video.play().catch(() => {}); // it stops when its place in the page changes
 }
 const refreshStart = () => { for (const p of $$('.pane')) if ($('.start', p)) p.dataset.key = ''; drawPanes(); };
-function closeTab(id) { const t = tabOf(id); if (!t) return; if (t.live) send('close', { id }); else if (!t.waking) gone(id); }
-function gone(id) {
+/** Tabs unused for so many minutes give their memory back: the page ends, the tab stays, and loads it again when wanted. See NAP_JS for the pages that refuse. */
+function nap(min = +S.set.nap) {
+  if ([...S.dls.values()].some(d => !d.done && !d.dead)) return; // a download may belong to its page
+  const now = Date.now(); for (const t of S.tabs) {
+    if ([S.active, S.side, R?.tab].includes(t.id) || !t.seen) t.seen = now;
+    else if (min && t.live && !t.loading && !t.pin && /^https?:/.test(t.url) && now - t.seen > min * 6e4) { t.seen = now; send('nap', { id: t.id }); }
+  }
+}
+setInterval(nap, 6e4);
+function closeTab(id) { const t = tabOf(id); if (!t) return; t.nap = false; if (t.live) send('close', { id }); else if (!t.waking) { send('close', { id }); gone(id); } }
+/** `moved`: it lives on in another window. */
+function gone(id, moved) {
   const i = S.tabs.findIndex(t => t.id === id); if (i < 0) return; const [t] = S.tabs.splice(i, 1);
   if (t.kind === 'intro') { S.set.intro = true; persist(); }
-  if (t.kind === 'web') { S.closed.push({ url: t.url, title: t.title, icon: t.icon, at: i }); S.closed.splice(0, S.closed.length - 25); }
+  if (t.kind === 'web' && !moved) { S.closed.push({ url: t.url, title: t.title, icon: t.icon, at: i }); S.closed.splice(0, S.closed.length - 25); }
   if (S.side === id) S.side = 0; if (R?.tab === id) roomGone();
   if (S.active === id) { const free = S.tabs.filter(x => x.id !== S.side), n = tabOf(t.opener) || S.tabs[i] || S.tabs[i - 1]; const pick = n && n.id !== S.side ? n : free[0]; if (pick) activate(pick.id); else newTab(); }
   drawTabs(); drawPanes();
 }
 const reopen = () => { const c = S.closed.pop(); if (c) newTab(c.url, c); };
 const step = d => { const l = S.tabs.filter(t => t.id !== S.side), i = l.findIndex(t => t.id === S.active); activate(l[(i + d + l.length) % l.length].id); };
-const nav = a => { const t = cur(); if (t?.kind === 'watch') return roomDo({ k: 'go', a }); if (t?.live) send('nav', { id: t.id, a }); };
+const nav = a => { const t = cur(); if (t?.kind === 'watch') return roomDo({ k: 'go', a }); if (a === 'back' && t?.live && !t.back && t.past?.length) return send('nav', { id: t.id, a: 'replace', url: t.past.pop() }); if (t?.live) send('nav', { id: t.id, a }); };
 const home = () => { const t = cur(); if (t.kind === 'start') return; t.live ? newTab() : (t.kind = 'start', activate(t.id)); };
 function edit() { const t = cur(); if (!t?.live || !/^(https?|file):/.test(t.url)) return toast('Open a website and you can reshape it ✨'); send('edit', { id: t.id }); send('focus', { id: t.id }); }
 
@@ -299,22 +360,31 @@ function edge(el, start) {
 }
 edge($('#split'), () => { const st = $('#stage').getBoundingClientRect(); return [m => { const x = (m.clientX - st.x) / st.width, w = S.set.dock === 'left' ? x : 1 - x; document.documentElement.style.setProperty('--sidew', Math.min(.8, Math.max(.15, w)) * 100 + '%'); }]; });
 
-/** Pointer-drag reordering; calls done(from, to). */
-function sortable(box, sel, done) {
+/** Pointer-drag reordering; calls done(from, to). `out` takes over when something is pulled far enough away, and returns who hears of the rest of the way. */
+function sortable(box, sel, done, out) {
   box.addEventListener('pointerdown', e => {
     const el = e.target.closest(sel); if (!el || e.button || e.target.closest('.x')) return;
-    const all = $$(sel, box), rs = all.map(x => x.getBoundingClientRect()), from = all.indexOf(el), flip = getComputedStyle(box).flexDirection === 'column'; let on = false, to = from;
+    const all = $$(sel, box), rs = all.map(x => x.getBoundingClientRect()), from = all.indexOf(el), flip = getComputedStyle(box).flexDirection === 'column'; let on = false, to = from, away;
     const mid = r => [r.x + r.width / 2, r.y + r.height / 2], wrap = getComputedStyle(box).flexWrap === 'wrap';
     const move = m => {
+      if (away) return away.move(m); const b = box.parentNode.getBoundingClientRect(), far = Math.max(b.x - m.clientX, m.clientX - b.right, b.y - m.clientY, m.clientY - b.bottom);
+      if (out && far > 44 && (away = out(from, m, { x: e.clientX - rs[from].x, y: e.clientY - rs[from].y }))) return all.forEach(x => { x.style.translate = ''; x.classList.remove('held'); });
       const dx = m.clientX - e.clientX, dy = m.clientY - e.clientY; if (!on && Math.hypot(dx, dy) < 6) return; on = true; el.classList.add('held'); el.style.translate = wrap ? `${dx}px ${dy}px` : flip ? `0 ${dy}px` : `${dx}px 0`;
       const [cx, cy] = mid(rs[from]).map((v, i) => v + (i ? dy : dx)); let best = 1e9; rs.forEach((r, i) => { const [x, y] = mid(r), d = Math.hypot(x - cx, y - cy); if (d < best) { best = d; to = i; } });
       if (!wrap) all.forEach((x, i) => { if (x === el) return; const s = i > from && i <= to ? -1 : i < from && i >= to ? 1 : 0; x.style.translate = flip ? `0 ${s * rs[from].height}px` : `${s * rs[from].width}px 0`; });
     };
-    const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); all.forEach(x => { x.style.translate = ''; x.classList.remove('held'); }); if (on) { addEventListener('click', c => c.stopPropagation(), { capture: true, once: true }); if (to !== from) done(from, to); } };
-    addEventListener('pointermove', move); addEventListener('pointerup', up);
+    const up = u => { for (const [n, f] of [['pointermove', move], ['pointerup', up], ['pointercancel', up]]) removeEventListener(n, f); if (away) return away.up(u); all.forEach(x => { x.style.translate = ''; x.classList.remove('held'); }); if (on) { addEventListener('click', c => c.stopPropagation(), { capture: true, once: true }); if (to !== from) done(from, to); } };
+    addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up);
   }, true); // before the tab's own handler redraws what was grabbed
 }
-sortable($('#tabs'), '.tab', (a, b) => { S.tabs.splice(b, 0, ...S.tabs.splice(a, 1)); drawTabs(); });
+sortable($('#tabs'), '.tab', (a, b) => { S.tabs.splice(b, 0, ...S.tabs.splice(a, 1)); drawTabs(); }, tear);
+/** A tab pulled out of the strip goes on in a window of its own, which follows the pointer to wherever it is dropped: another monitor, or another window's strip. */
+function tear(i, e, grab) {
+  const t = S.tabs[i]; if (!t || t.waking || /^(room|watch|intro)$/.test(t.kind) || sharing() && R.tab === t.id) return;
+  const { el, opener, ...tab } = t, r = S.tabs[0].el.getBoundingClientRect(), z = S.set.zoom, solo = S.tabs.length === 1; let x, y; const at = m => { if (m.type !== 'pointercancel') { x = m.screenX; y = m.screenY; } return { x, y }; };
+  closePops(); send('tear', { id: t.id, solo, tab, gx: (r.x + grab.x) * z, gy: (r.y + grab.y) * z, ...at(e) }); if (!solo) gone(t.id, true);
+  return { move: m => send('follow', at(m)), up: m => send('drop', at(m)) };
+}
 // tabs on the side: their strip can be made wider or narrower by its edge
 edge($('#grip'), e => {
   const w0 = S.set.tabw, sign = S.set.tabs === 'right' ? -1 : 1; let w = w0;
@@ -327,8 +397,9 @@ const omni = h('input', { placeholder: 'Search or web address', spellcheck: fals
 const STATIC = [...$$('[title], [aria-label]'), omni].flatMap(e => ['title', 'aria-label', 'placeholder'].filter(a => e.hasAttribute(a)).map(a => [e, a, e.getAttribute(a)]));
 const omniBox = h('div#omni', { onpointerdown: e => { if (e.target !== omni) { e.preventDefault(); omni.focus(); } } }, h('span.sec'), omni, h('span#site'));
 function toolbar() {
-  const kept = document.activeElement === omni;
+  const kept = document.activeElement === omni, was = new Map([...$('#toolbar').children].map(e => [e.dataset.b, e.getBoundingClientRect()]));
   $('#toolbar').replaceChildren(...S.set.bar.filter(b => BUTTONS[b] && (b === 'omni' || b === 'menu' || !S.set.off.includes(b))).map(b => b === 'omni' ? omniBox : h('button.ib', { title: BUTTONS[b][0], 'data-b': b, onclick: e => BUTTONS[b][1](e.currentTarget) }, b === 'profile' ? avatar(S.profiles.find(p => p.id === S.profile)) : icon(b), b === 'menu' && UP ? h('span.badge') : null)));
+  for (const e of $('#toolbar').children) { const a = was.get(e.dataset.b), b = e.getBoundingClientRect(); if (a && (a.x !== b.x || a.width !== b.width)) e.animate([{ translate: a.x - b.x + 'px 0', ...(e === omniBox ? { flex: 'none', width: a.width + 'px' } : {}) }, { translate: '0 0', ...(e === omniBox ? { flex: 'none', width: b.width + 'px' } : {}) }], { duration: pace() * .7, easing: 'ease' }); }
   if (kept) omni.focus(); drawOmni(); friendsDraw();
 }
 const avatar = p => h('span.ava', { style: `--c:${S.incognito ? '#443a66' : p?.color || 'var(--accent)'}` }, S.incognito ? '🕶️' : p?.emoji || '💎');
@@ -337,7 +408,7 @@ function drawOmni() {
   if (document.activeElement !== omni || !omni.dataset.typed) omni.value = web ? pretty(t.url) : '';
   $('.sec', omniBox).replaceChildren(icon(!web ? 'search' : t.url.startsWith('http:') && !/^(localhost|127\.)/.test(site(t.url)) ? 'warn' : 'lock')); $('.sec', omniBox).classList.toggle('bad', web && t.url.startsWith('http:'));
   $('.sec', omniBox).title = web && t.url.startsWith('http:') ? tr('The connection is not encrypted') : ''; omniBox.classList.toggle('busy', !!t.loading);
-  const B = q => $(`[data-b=${q}]`); if (B('back')) B('back').disabled = !t.back; if (B('fwd')) B('fwd').disabled = !t.fwd; B('reload')?.replaceChildren(icon(t.loading ? 'stop' : 'reload')); B('edit')?.classList.toggle('lit', !!t.editing); B('star')?.classList.toggle('lit', web && S.favs.some(f => f.url === t.url)); B('split')?.classList.toggle('lit', !!S.side);
+  const B = q => $(`[data-b=${q}]`); if (B('back')) B('back').disabled = !t.back && !t.past?.length; if (B('fwd')) B('fwd').disabled = !t.fwd; B('reload')?.replaceChildren(icon(t.loading ? 'stop' : 'reload')); B('edit')?.classList.toggle('lit', !!t.editing); B('star')?.classList.toggle('lit', web && S.favs.some(f => f.url === t.url)); B('split')?.classList.toggle('lit', !!S.side);
   const amo = web && t.url.match(/^https:\/\/addons\.mozilla\.org\/(?:[\w-]+\/)?(?:firefox|android)\/addon\/([^/?#]+)/);
   $('#site').replaceChildren(...(amo ? [h('button.chip', { onclick: () => { toast('Downloading and converting the add-on…'); send('extGet', { id: t.id, url: `https://addons.mozilla.org/firefox/downloads/latest/${amo[1]}/latest.xpi` }); } }, '+ Install in Prizma')] : S.incognito ? [h('span.chip', null, 'Private')] : R?.tab === t.id ? [h('button.chip', { title: 'Room', onclick: roomShow }, T`${R.mates.size + 1} here`)] : []));
   activity(); roomButton();
@@ -390,7 +461,7 @@ function railAdd() { const t = cur(); if (t.kind !== 'web') return toast('Open a
 const POP = {}, popped = () => $('.pop');
 function pop(at, kids, { kind = '', width, keep, center, cls = '' } = {}) {
   const again = popped() && kind && POP.kind === kind; closePops(); if (again && !keep) return;
-  const p = h('div.pop.glass.hold' + cls, null, kids); if (width) p.style.width = width + 'px'; $('#pops').append(p); Object.assign(POP, { kind, keep });
+  const p = h('div.pop.glass.hold' + cls, { onanimationend: layout }, kids); if (width) p.style.width = width + 'px'; $('#pops').append(p); Object.assign(POP, { kind, keep });
   const r = at instanceof Event ? new DOMRect(at.clientX, at.clientY, 0, 0) : at?.getBoundingClientRect(), W = innerWidth, H = innerHeight, w = p.offsetWidth, hh = p.offsetHeight, G = 12;
   const x = center ? (W - w) / 2 : Math.max(G, Math.min(W - w - G, keep ? r.x : r.x + r.width / 2 - w / 2)), y = center ? (H - hh) / 2.4 : r.bottom + 8 + hh > H - G && r.y > H / 2 ? r.y - hh - 8 : r.bottom + 8;
   p.style.left = x + 'px'; p.style.top = Math.max(G, y) + 'px'; p.style.setProperty('--ox', center ? '50%' : r.x + r.width / 2 - x + 'px');
@@ -410,7 +481,7 @@ function mainMenu(b) {
   const z = a => () => nav(a);
   pop(b, [act('newtab', 'plus'), act('win', 'win'), act('incog', 'mask'), h('hr'), act('hist', 'hist'), act('dls', 'dl'), item('Manage add-ons', 'ext', () => newTab('chrome://extensions/')), h('hr'),
     h('div.row', null, icon('search'), h('span', null, 'Zoom'), h('button.btn', { onclick: z('out') }, '−'), h('button.btn', { onclick: z('reset') }, '100%'), h('button.btn', { onclick: z('in') }, '+')),
-    item('Find on page', 'find', z('find'), keyName('ctrl+f')), item('Print', 'print', z('print'), keyName('ctrl+p')), item('Save page', 'dl', z('savepage')), item('Page source', 'code', z('source')), item('Developer tools', 'code', z('devtools'), 'F12'), h('hr'), /^https:\/\/([\w-]+\.)*youtube\.com\//.test(cur()?.url) && S.set.theme !== 'goryon' ? item(S.set.yt ? 'YouTube’s original look' : 'YouTube in the browser’s style', 'brush', () => setOpt('yt', !S.set.yt)) : null, act('full', 'full'), act('settings', 'gear'),
+    item('Find on page', 'find', z('find'), keyName('ctrl+f')), item('Print', 'print', z('print'), keyName('ctrl+p')), item('Save page', 'dl', z('savepage')), item('Page source', 'code', z('source')), item('Developer tools', 'code', z('devtools'), 'F12'), h('hr'), styled(cur()?.url) && S.set.theme !== 'goryon' ? item(S.set.yt ? 'Websites as they are' : 'Websites in the browser’s style', 'brush', () => setOpt('yt', !S.set.yt)) : null, act('full', 'full'), act('settings', 'gear'),
     item(UP ? T`Update: ${UP.version}` : 'Check for updates', 'dl', () => UP ? updateAsk() : updateCheck(true), 'Prizma ' + S.version)], { kind: 'menu' });
 }
 function tabMenu(t, e) {
@@ -486,14 +557,14 @@ function oldExts(list) {
 
 // ---------------------------------------------------------------- start page
 let tick;
-function startPage() {
+function startPage(fresh) {
   const s = S.set, g = s.theme === 'goryon', kids = [];
   if (g) kids.push(goryonHero());
   if (s.clock && !g) { const c = h('div.clock'); const f = () => c.textContent = new Date().toLocaleTimeString(S.lang, { hour: S.lang === 'en' ? 'numeric' : '2-digit', minute: '2-digit' }); f(); clearInterval(tick); tick = setInterval(f, 5000); kids.push(c); }
   if (s.hello) { const H = new Date().getHours(), w = H < 5 ? 'It is late' : H < 10 ? 'Good morning' : H < 18 ? 'Have a nice day' : 'Good evening'; kids.push(h('div.hello', null, S.incognito ? 'Private window: every trace disappears when you close it' : g ? 'LÁTLAK! 👀' : tr(w) + (s.name ? `, ${s.name}` : '') + '!')); }
   if (s.finder) { const i = h('input', { placeholder: 'What are you looking for?', spellcheck: false, 'aria-label': 'Search' }), f = h('div.find.glass', null, icon('search'), i); wire(i, () => f); kids.push(f); }
   if (s.tiles) kids.push(h('div.tiles', null, S.favs.map(f => h('button.tile', { title: f.url, onclick: e => e.ctrlKey ? newTab(f.url, { bg: true }) : go(f.url), oncontextmenu: e => { e.preventDefault(); pop(e, [item('Open on the side', 'split', () => newTab(f.url, { side: true })), item(f.rail ? 'Remove from the sidebar' : 'Pin to the sidebar', 'pin', () => { f.rail = !f.rail; saveFavs(); }), item('Edit', 'edit', () => favForm(f)), item('Delete', 'stop', () => { S.favs.splice(S.favs.indexOf(f), 1); saveFavs(); })]); } }, h('div.face.glass', null, face({ guess: 1, ...f })), h('span', null, raw(f.title)))), h('button.tile', { onclick: () => favForm() }, h('div.face.glass', null, icon('plus')), h('span', null, 'New'))));
-  return h('div.start', null, kids);
+  return h('div.start' + (fresh ? '.new' : ''), null, kids);
 }
 function favForm(f) {
   const n = h('input.field', { value: f?.title || '', placeholder: 'Name' }), u = h('input.field', { value: f?.url || '', placeholder: 'https://…', style: 'margin-top:8px' });
@@ -502,27 +573,37 @@ function favForm(f) {
 }
 
 // ---------------------------------------------------------------- settings page
-const redrawSettings = () => { for (const p of $$('.pane')) if ($('.set, .hi', p)) { const y = $('.set > div', p)?.scrollTop; p.dataset.key = ''; drawPanes(); if (y) $('.set > div', p).scrollTop = y; } };
-function settingsPage() {
+/** The panels stay where they are, so nothing blinks; only what is in them changes, and another section slides in. */
+const redrawSettings = () => {
+  for (const p of $$('.pane')) {
+    const old = $('.set', p); if (!old) { if ($('.hi', p)) { p.dataset.key = ''; drawPanes(); } continue; }
+    const now = settingsPage(), other = old.dataset.page !== now.dataset.page, [nav, box] = old.children; old.dataset.page = now.dataset.page;
+    [...now.children[0].children].forEach((e, i) => { nav.children[i].className = e.className; }); if (other) now.children[1].firstChild.classList.add('new'); box.replaceChildren(now.children[1].firstChild); if (other) box.scrollTop = 0;
+  }
+};
+const optRow = i => h('div.opt' + (i.tall || i.type === 'theme' ? '.tall' : ''), { hidden: !!i.hide, 'data-k': 'hide' in i ? i.k : null }, i.n ? h('div.lab', null, i.n, i.s ? h('small', null, i.s) : null) : '', control(i));
+function settingsPage(fresh) {
   const sec = SCHEMA.find(s => s[0] === S.page) || SCHEMA[0];
-  return h('div.set', null, h('nav.glass', null, h('h2', null, 'Settings'), SCHEMA.map(s => h('button.row' + (s === sec ? '.sel' : ''), { onclick: () => { S.page = s[0]; redrawSettings(); } }, icon(s[1]), h('span', null, s[0])))),
-    h('div.glass', null, h('h2', null, sec[0]), sec[2].filter(i => !i.hide).map(i => h('div.opt' + (i.tall || i.type === 'theme' ? '.tall' : ''), null, i.n ? h('div.lab', null, i.n, i.s ? h('small', null, i.s) : null) : '', control(i))), sec[2].some(i => i.k) ? h('div.btns', { style: 'justify-content:flex-start;padding:18px 0 0' }, h('button.btn', { onclick: () => { for (const i of sec[2]) if (i.k) S.set[i.k] = structuredClone(i.d); persist(); apply(); redrawSettings(); } }, 'Reset')) : ''));
+  return h('div.set' + (fresh ? '.new' : ''), { 'data-page': sec[0] }, h('nav.glass', null, h('h2', null, 'Settings'), SCHEMA.map(s => h('button.row' + (s === sec ? '.sel' : ''), { onclick: () => { S.page = s[0]; redrawSettings(); } }, icon(s[1]), h('span', null, s[0])))),
+    h('div.glass', null, h('div', null, h('h2', null, sec[0]), sec[2].filter(i => i.n || i.type).map(optRow), sec[2].some(i => i.k) ? h('div.btns', { style: 'justify-content:flex-start;padding:18px 0 0' }, h('button.btn', { onclick: () => { for (const i of sec[2]) if (i.k) S.set[i.k] = structuredClone(i.d); persist(); shift(() => apply()); redrawSettings(); } }, 'Reset')) : '')));
 }
+/** Moves the mark to this one of a row of choices. */
+const mark = b => { for (const x of b.parentNode.children) x.classList.toggle('on', x === b); };
 function control(i) {
   const v = S.set[i.k];
-  if (i.opts) return h('div.seg', null, Object.entries(i.opts).map(([k, n]) => h('button' + (k === v ? '.on' : ''), { onclick: () => { setOpt(i.k, k); redrawSettings(); } }, n)));
+  if (i.opts) return h('div.seg', null, Object.entries(i.opts).map(([k, n]) => h('button' + (k === v ? '.on' : ''), { onclick: e => { mark(e.currentTarget); setOpt(i.k, k); } }, n)));
   if (typeof i.d === 'boolean') return h('button.sw', { role: 'switch', 'aria-checked': v, 'aria-label': i.n, onclick: e => { setOpt(i.k, !S.set[i.k]); e.target.setAttribute('aria-checked', S.set[i.k]); } });
   if (i.min != null) { const o = h('output', null, v + i.u); return h('div', { style: 'display:flex;align-items:center;gap:8px' }, h('input', { type: 'range', min: i.min, max: i.max, step: i.step || 1, value: v, 'aria-label': i.n, oninput: e => { o.textContent = e.target.value + i.u; if (!i.late) setOpt(i.k, +e.target.value); }, onchange: i.late && (e => setOpt(i.k, +e.target.value)) }), o); } // late: it moves the slider itself, which would run away from the pointer
   if (i.type === 'color') return h('input', { type: 'color', value: v, 'aria-label': i.n, oninput: e => setOpt(i.k, e.target.value) });
   if (i.type === 'text') return h('input.field', { value: v, placeholder: i.ph || '', style: 'max-width:280px', onchange: e => setOpt(i.k, e.target.value.trim()) });
   if (i.type === 'css') return h('textarea.field', { value: v, spellcheck: false, placeholder: '.tab { border-radius: 0 }', oninput: debounce(e => setOpt('css', e.target.value), 400) });
-  if (i.type === 'theme') return h('div.themes', null, Object.entries({ ...THEMES, ...(S.set.unlocked ? { goryon: 'GORYON' } : {}) }).map(([k, n]) => h('button.theme' + (k === v ? '.on' : ''), { 'data-theme': k, onclick: () => { setOpt('theme', k); redrawSettings(); } }, n)), S.set.unlocked ? null : h('button.theme.lock', { onclick: () => { S.page = 'Code'; redrawSettings(); } }, '??? 🔒'));
+  if (i.type === 'theme') return h('div.themes', null, Object.entries({ ...THEMES, ...(S.set.unlocked ? { goryon: 'GORYON' } : {}) }).map(([k, n]) => h('button.theme' + (k === v ? '.on' : ''), { 'data-theme': k, onclick: e => { mark(e.currentTarget); setOpt('theme', k); for (const o of $$('.theme.own')) o.dataset.theme = k; } }, n)), S.set.unlocked ? null : h('button.theme.lock', { onclick: () => { S.page = 'Code'; redrawSettings(); } }, '??? 🔒'));
   if (i.type === 'wall') {
-    const set = w => { setOpt('wall', w); redrawSettings(); }, G = ['linear-gradient(135deg,#0f2027,#2c5364)', 'linear-gradient(135deg,#1d1135,#e94057 60%,#f27121)', 'linear-gradient(160deg,#a1c4fd,#c2e9fb)', 'linear-gradient(135deg,#0b0b0f,#0b0b0f)', 'conic-gradient(from 200deg at 50% 60%,#12c2e9,#c471ed,#f64f59,#12c2e9)'];
+    const set = (w, e) => { setOpt('wall', w); e ? mark(e.currentTarget) : redrawSettings(); }, G = ['linear-gradient(135deg,#0f2027,#2c5364)', 'linear-gradient(135deg,#1d1135,#e94057 60%,#f27121)', 'linear-gradient(160deg,#a1c4fd,#c2e9fb)', 'linear-gradient(135deg,#0b0b0f,#0b0b0f)', 'conic-gradient(from 200deg at 50% 60%,#12c2e9,#c471ed,#f64f59,#12c2e9)'];
     const file = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async e => { const f = e.target.files[0]; if (!f) return; const b = await createImageBitmap(f), k = Math.min(1, 2560 / b.width), c = new OffscreenCanvas(b.width * k, b.height * k); c.getContext('2d').drawImage(b, 0, 0, c.width, c.height); const fr = new FileReader(); fr.onload = () => { S.wallpaper = fr.result; store('wallpaper', S.wallpaper); set('img'); }; fr.readAsDataURL(await c.convertToBlob({ type: 'image/webp', quality: .86 })); } });
-    return h('div', null, h('div.themes', null, h('button.theme' + (v ? '' : '.on'), { 'data-theme': S.set.theme, onclick: () => set('') }, 'The theme’s moving background'), G.map(g => h('button.theme' + (v === g ? '.on' : ''), { style: `background:${g}`, 'aria-label': 'Gradient', onclick: () => set(g) })), S.wallpaper ? h('button.theme' + (v === 'img' ? '.on' : ''), { style: `background:center/cover url("${S.wallpaper}")`, onclick: () => set('img') }, 'My picture') : null), h('div.btns', { style: 'justify-content:flex-start;padding:10px 0 0' }, file, h('button.btn', { onclick: () => file.click() }, 'Choose a picture…'), h('input.field', { style: 'width:300px', placeholder: 'or any CSS background: linear-gradient(…)', onchange: e => CSS.supports('background', e.target.value) ? set(e.target.value) : toast('I do not understand this background') })));
+    return h('div', null, h('div.themes', null, h('button.theme.own' + (v ? '' : '.on'), { 'data-theme': S.set.theme, onclick: e => set('', e) }, 'The theme’s moving background'), G.map(g => h('button.theme' + (v === g ? '.on' : ''), { style: `background:${g}`, 'aria-label': 'Gradient', onclick: e => set(g, e) })), S.wallpaper ? h('button.theme' + (v === 'img' ? '.on' : ''), { style: `background:center/cover url("${S.wallpaper}")`, onclick: e => set('img', e) }, 'My picture') : null), h('div.btns', { style: 'justify-content:flex-start;padding:10px 0 0' }, file, h('button.btn', { onclick: () => file.click() }, 'Choose a picture…'), h('input.field', { style: 'width:300px', placeholder: 'or any CSS background: linear-gradient(…)', onchange: e => CSS.supports('background', e.target.value) ? set(e.target.value) : toast('I do not understand this background') })));
   }
-  if (i.type === 'bar') { const c = h('div.chips', null, S.set.bar.map(b => h('button' + (S.set.off.includes(b) ? '.off' : ''), { onclick: () => { if (b === 'omni' || b === 'menu') return toast('This one is always visible, so you cannot lock yourself out'); setOpt('off', S.set.off.includes(b) ? S.set.off.filter(x => x !== b) : [...S.set.off, b]); redrawSettings(); } }, b === 'omni' ? icon('search') : b === 'profile' ? icon('user') : icon(b), tr(BUTTONS[b][0]).split(':')[0]))); sortable(c, 'button', (a, b) => { const l = [...S.set.bar]; l.splice(b, 0, ...l.splice(a, 1)); setOpt('bar', l); redrawSettings(); }); return c; }
+  if (i.type === 'bar') { const c = h('div.chips', null, S.set.bar.map(b => h('button' + (S.set.off.includes(b) ? '.off' : ''), { onclick: e => { if (b === 'omni' || b === 'menu') return toast('This one is always visible, so you cannot lock yourself out'); setOpt('off', S.set.off.includes(b) ? S.set.off.filter(x => x !== b) : [...S.set.off, b]); e.currentTarget.classList.toggle('off'); } }, b === 'omni' ? icon('search') : b === 'profile' ? icon('user') : icon(b), tr(BUTTONS[b][0]).split(':')[0]))); sortable(c, 'button', (a, b) => { const l = [...S.set.bar]; l.splice(b, 0, ...l.splice(a, 1)); setOpt('bar', l); redrawSettings(); }); return c; }
   if (i.type === 'keys') return h('div', null, Object.entries(ACT).map(([a, [n, d]]) => h('div.opt', null, h('div.lab', null, n), h('button', { title: 'Click, then press the new keys', onclick: e => record(e.currentTarget, a) }, h('kbd', null, keyName(S.set.keys[a] ?? d) || 'none')))));
   if (i.type === 'profiles') return h('div', null, S.profiles.map(p => h('div.opt', null, avatarOf(p), h('div.lab', null, raw(p.name), p.id === S.profile ? h('small', null, 'You are using this one now') : null), h('button.btn', { onclick: () => profileForm(p) }, 'Edit'), p.id === S.profile ? '' : [h('button.btn', { onclick: () => send('profile', { a: 'open', pid: p.id }) }, 'Open'), h('button.btn', { onclick: () => pop(null, [h('h3', null, T`Delete this profile: ${p.name}?`), h('p', null, 'All of its passwords, cookies, history, add-ons and reshaped pages are erased for good. This cannot be undone.'), h('div.btns', null, h('button.btn', { onclick: closePops }, 'Cancel'), h('button.btn.go', { onclick: () => { closePops(); send('profile', { a: 'delete', pid: p.id }); } }, 'Delete for good'))], { center: true, width: 380 }) }, 'Delete')])), h('div.btns', { style: 'justify-content:flex-start;padding:14px 0' }, h('button.btn.go', { onclick: () => profileForm() }, '+ New profile')));
   if (i.type === 'friends') return friendsSettings();
@@ -551,7 +632,7 @@ function speak(m) {
 /** Shown once in every profile. The first two steps fill the window; from the third on the browser itself is around it, so what is chosen there shows at once. */
 let introAt = 0, introWas = -1;
 function introPage() {
-  const opt = k => { const i = ITEMS.find(i => i.k === k); return h('div.opt' + (i.type === 'theme' ? '.tall' : ''), null, h('div.lab', null, i.n, i.s ? h('small', null, i.s) : null), control(i)); };
+  const opt = k => optRow(ITEMS.find(i => i.k === k));
   const card = (ic, n, t) => h('div.glass', null, icon(ic), h('h3', null, n), h('p', null, t)), go = n => { introAt = n; redrawSettings(); };
   const steps = [
     () => [h('img.prism', { src: 'logo.svg', alt: '' }), h('h1', null, 'Welcome to Prizma'), h('p', null, 'A browser made of glass, shaped by you.'), langs()],
@@ -590,8 +671,11 @@ const ON = {
     $('#plus').append(icon('plus')); $('#plus').onclick = () => newTab();
     $('#tabbar').ondblclick = e => e.target.closest('.tab,button') || send('win', { a: 'max' });
     apply(); const old = m.session?.tabs || []; let on;
-    if (S.set.startup === 'tabs' && !m.incognito) for (const t of old) { const n = newTab(t.url, { ...t, lazy: true }); if (t.on) on = n.id; } else if (!m.incognito) S.closed = old.map((t, at) => ({ ...t, at })); // the last ones come back like any closed tab
-    if (m.url) newTab(toUrl(m.url)); else if (S.tabs.length) activate(on || S.tabs[0].id); else if (S.set.startup === 'url' && S.set.homeUrl && !m.incognito) newTab(toUrl(S.set.homeUrl)); else newTab();
+    if (m.alive.length && !m.adopt) { // the interface has crashed, its pages have not
+      for (const o of old) { const i = m.alive.findIndex(a => a.url === o.url); if (i < 0) newTab(o.url, { ...o, lazy: true }); else S.tabs.push({ ...o, ...m.alive.splice(i, 1)[0], kind: 'web', live: true }); if (o.on) on = S.tabs.at(-1).id; }
+      S.tabs.push(...m.alive.map(t => ({ ...t, kind: 'web', live: true, icon: '' }))); m.url = null;
+    } else if (S.set.startup === 'tabs' && !m.incognito) for (const t of old) { const n = newTab(t.url, { ...t, lazy: true }); if (t.on) on = n.id; } else if (!m.incognito) S.closed = old.map((t, at) => ({ ...t, at })); // the last ones come back like any closed tab
+    if (m.adopt) ON.adopt({ tab: m.adopt }); else if (m.url) newTab(toUrl(m.url)); else if (S.tabs.length) activate(on || S.tabs[0].id); else if (S.set.startup === 'url' && S.set.homeUrl && !m.incognito) newTab(toUrl(S.set.homeUrl)); else newTab();
     if (S.first && !S.set.intro && !m.url) openKind('intro');
     friendsStart(m.friends); if (S.first) { setTimeout(updateCheck, 8e3); setInterval(updateCheck, 6 * 36e5); setTimeout(oldExts, 1500, m.oldExts); } setTimeout(send, 2500, 'exts');
   },
@@ -605,7 +689,16 @@ const ON = {
     drawTab(t); if (id === S.active) { drawOmni(); if (o.title) send('title', { text: name(t) + ' – Prizma' }); } roomInfo(t); saveSession();
   },
   created(m) { const t = tabOf(m.id); if (!t) return send('close', m); t.live = true; t.waking = false; if (sharing() && R.tab === m.id) roomFilm(); drawTab(t); drawPanes(); if (m.id === S.active && document.activeElement !== omni) send('focus', { id: m.id }); },
-  closed(m) { gone(m.id); },
+  closed(m) { const t = tabOf(m.id); if (!t?.nap) return gone(m.id); t.nap = t.live = t.back = t.fwd = false; if ([S.active, S.side].includes(t.id)) wake(t); drawTab(t); drawPanes(); },
+  nap(m) { const t = tabOf(m.id); if (t) Object.assign(t, { nap: true, past: [...t.past || [], ...m.back] }); },
+  over(m) { $('#tabbar').classList.toggle('over', !!m.on); },
+  /** A tab comes from another window, onto this place of the strip. */
+  adopt({ tab, x, y }) {
+    ON.over({}); const v = /left|right/.test(S.set.tabs), z = S.set.zoom, i = x == null ? -1 : S.tabs.findIndex(t => { const r = t.el.getBoundingClientRect(); return v ? y / z < r.y + r.height / 2 : x / z < r.x + r.width / 2; });
+    S.tabs.splice(i < 0 ? S.tabs.length : i, 0, tab); activate(tab.id);
+  },
+  first() { S.first = !S.incognito; saveSession(); },
+  saved(m) { if (m.key === 'settings') { S.set = clean(m.value); apply(); redrawSettings(); } else if (m.key === 'favs') { S.favs = m.value; rail(); refreshStart(); } else S.hist = m.value; },
   popup(m) { const i = S.tabs.findIndex(t => t.id === m.opener); S.tabs.splice(i + 1, 0, { id: m.id, url: m.url, title: '', kind: 'web', live: true, loading: true, opener: m.opener }); if (m.bg) return drawTabs(); activate(m.id); roomFollow(tabOf(m.id)); },
   open(m) { const t = newTab(toUrl(m.url), m); if (!m.bg && !m.side) roomFollow(t); },
   focus() { if (POP.kind !== 'xpi') closePops(); omni.blur(); document.activeElement?.blur?.(); },
@@ -613,6 +706,11 @@ const ON = {
     const my = still, i = new Image(); if (!my?.left.has(m.id)) return;
     if (m.data) { i.src = 'data:image/webp;base64,' + m.data; await i.decode().catch(() => {}); my.size[m.id] = i.width; if (m.id === S.active || m.id === S.side) $(m.id === S.side ? '#side' : '#main').style.backgroundImage = `url(${i.src}), linear-gradient(#fff, #fff)`; } // white: pages without a background are transparent here
     my.left.delete(m.id); if (!my.left.size) requestAnimationFrame(() => requestAnimationFrame(my.ok)); // painted by then
+  },
+  async frame(m) {
+    const p = m.id === S.active ? $('#main') : m.id === S.side ? $('#side') : 0, pic = p && live.has(m.id) && await createImageBitmap(new Blob([Uint8Array.fromBase64(m.data)])).catch(() => 0);
+    if (pic && live.has(m.id)) { let c = $('canvas', p); if (!c) p.append(c = h('canvas')); c.width = pic.width; c.height = pic.height; c.getContext('bitmaprenderer').transferFromImageBitmap(pic); }
+    send('shown', { id: m.id, n: m.n });
   },
   key(m) { if (m.k === 'escape') return closePops(); if (m.k === 'f5') return nav('reload'); if (/^ctrl\+\d$/.test(m.k)) { const n = +m.k[5], l = S.tabs; const t = n === 9 ? l.at(-1) : l[n - 1]; return t && activate(t.id); } const a = Object.keys(ACT).find(a => (S.set.keys[a] ?? ACT[a][1]) === m.k); if (a) ACT[a][2](); },
   do(m) { ({ tab: ACT.newtab, window: ACT.win, incognito: ACT.incog })[m.a][2](); },

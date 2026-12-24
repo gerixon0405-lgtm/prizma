@@ -37,8 +37,8 @@
  "Dark": "Dunkel",
  "Light": "Hell",
  "Accent color": "Akzentfarbe",
- "YouTube in the browser’s style": "YouTube im Stil des Browsers",
- "YouTube gets the browser’s background, glass, colors and animations too.": "Auch YouTube bekommt Hintergrund, Glas, Farben und Animationen des Browsers.",
+ "Websites in the browser’s style": "Websites im Stil des Browsers",
+ "YouTube, Twitch, Reddit, Kick and Instagram get the browser’s background, glass, colors and animations too.": "YouTube, Twitch, Reddit, Kick und Instagram bekommen auch den Hintergrund, das Glas, die Farben und die Animationen des Browsers.",
  "Background": "Hintergrund",
  "Font": "Schriftart",
  "The name of any installed font": "Der Name einer installierten Schriftart",
@@ -131,7 +131,7 @@
  "Save page": "Seite speichern",
  "Page source": "Seitenquelltext",
  "Developer tools": "Entwicklertools",
- "YouTube’s original look": "Originales Aussehen von YouTube",
+ "Websites as they are": "Websites im Original",
  "Check for updates": "Nach Updates suchen",
  "Unpin": "Loslösen",
  "Pin": "Anheften",
@@ -534,5 +534,12 @@
  "Layers": "Ebenen",
  "↩ Back to the original page": "↩ Zurück zur Originalseite",
  "Ctrl": "Strg",
- "Shift": "Umschalt"
+ "Shift": "Umschalt",
+ "Put unused tabs to sleep": "Unbenutzte Tabs schlafen legen",
+ "Never": "Nie",
+ "After 15 minutes": "Nach 15 Minuten",
+ "After 30 minutes": "Nach 30 Minuten",
+ "After 2 hours": "Nach 2 Stunden",
+ "They give their memory back, and load again when you open them. Pages that play something, send notifications or hold text you have typed stay awake.": "Sie geben ihren Speicher frei und laden neu, wenn du sie öffnest. Seiten, die etwas abspielen, Benachrichtigungen senden oder von dir eingegebenen Text enthalten, bleiben wach.",
+ "The page crashed, it was loaded again.": "Die Seite ist abgestürzt und wurde neu geladen."
 }

@@ -20,8 +20,10 @@ English · Magyar · Deutsch · Español · Français
 - **Reshape any page.** Press `Ctrl + E` on any website, then move, recolor, rewrite or paint over anything, or replace the whole page with your own. It stays that way.
 - **Chrome and Firefox add-ons.** Both stores work. Firefox add-ons are converted while they install; uBlock Origin works too.
 - **Yours down to the details.** Themes, light and dark mode, glass effect, tabs on any side, buttons, keys, animations, your own CSS.
-- **YouTube in the browser's style.** One switch gives YouTube the browser's background, glass, colors and animations.
+- **Websites in the browser's style.** One switch gives YouTube, Twitch, Reddit, Kick and Instagram the browser's background, glass, colors and animations.
+- **Tabs go where you drag them.** Pull a tab out of the strip and it becomes a window of its own, on another monitor too. Drop it on another window's strip and it moves there, without reloading.
 - **Friends.** See who is online and what they are looking at. You decide what each friend sees of you.
+- **Light on memory.** Tabs you have not used for a while go to sleep and give their memory back, unless they play something or hold text you have typed.
 - **Videos and live streams.** YouTube Live, Twitch and other H.264 videos play.
 - **Profiles, private windows, two pages side by side, a sidebar for your favorite sites.**
 
@@ -63,7 +65,7 @@ The first start shows a short introduction where you pick the language and the l
 - Windows installer, built on Linux: `packaging/build-windows.sh` (the tools it needs are listed at the top of the script)
 - The build scripts download the engine with `packaging/motor.sh`. It is the CEF package of [anomalyco/cef-builds](https://github.com/anomalyco/cef-builds): the same version as the official one, but with H.264 and AAC decoders. The script only accepts files with the SHA-256 fingerprints written in it.
 - H.264 and AAC are patented formats. If you distribute Prizma, it is up to you to find out whether you need a license for them.
-- Releasing: `packaging/release.sh 1.3.1 "What is new"`. Everybody gets it as an update.
+- Releasing: `packaging/release.sh 1.4.0 "What is new"`. Everybody gets it as an update.
 
 | File | What it is for |
 |---|---|
@@ -72,6 +74,7 @@ The first start shows a short introduction where you pick the language and the l
 | `src/lang.rs`, `ui/lang/` | languages |
 | `src/ext.rs`, `ui/ff-shim.js` | converting Firefox add-ons |
 | `ui/app.js`, `ui/style.css` | the browser's interface and themes |
+| `ui/look*.js`, `ui/look*.css` | the browser's style on websites |
 | `ui/friends.js` | friends and rooms |
 | `ui/cast/`, `ui/room.js` | filming the shared tab, and what runs inside it |
 | `ui/editor.js`, `ui/page.js` | the page editor, and applying the saved changes |

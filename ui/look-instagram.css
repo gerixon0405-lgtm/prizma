@@ -1,0 +1,19 @@
+/* Instagram in the browser's own glass; look.css has what every site shares. Its names hold bare numbers for rgb(), so a colour has to go in as "from <colour> r g b" */
+html {
+  --ig-primary-background: 0 0 0 / 0 !important; --ig-secondary-background: var(--pz-shade) / .5 !important; --ig-elevated-background: var(--pz-shade) / .5 !important; --ig-secondary-elevated-background: var(--pz-shade) / .5 !important; --ig-highlight-background: var(--pz-glass) / .13 !important; --ig-elevated-highlight-background: var(--pz-glass) / .16 !important; --ig-banner-background: var(--pz-shade) / .7 !important; --ig-bubble-background: var(--pz-glass) / .13 !important; --ig-hover-overlay: var(--pz-glass) / .14 !important;
+  --ig-separator: var(--pz-glass) / .2 !important; --ig-elevated-separator: var(--pz-glass) / .2 !important; --post-separator: var(--pz-glass) / .2 !important; --ig-text-input-border-prism: var(--pz-glass) / .24 !important; --ig-input-border-primary: var(--pz-glass) / .24 !important; --ig-input-border-secondary: var(--pz-glass) / .24 !important;
+  --ig-primary-text: from var(--pz-fg) r g b !important; --ig-secondary-text: from var(--pz-fg2) r g b !important; --ig-tertiary-text: from var(--pz-fg2) r g b !important; --ig-text-and-icon-primary: from var(--pz-fg) r g b !important; --ig-primary-icon: from var(--pz-fg) r g b !important; --ig-secondary-icon: from var(--pz-fg2) r g b !important; --ig-link: from var(--pz-link) r g b !important; --ig-colors-button-primary-link-text: from var(--pz-link) r g b !important; --ig-colors-button-borderless-text: from var(--pz-link) r g b !important;
+  --ig-primary-button: from var(--pz-accent) r g b !important; --ig-colors-button-primary-background: from var(--pz-accent) r g b !important; --ig-colors-button-primary-text: from var(--pz-ink) r g b !important; --ig-colors-button-secondary-background: var(--pz-glass) / .13 !important; --ig-colors-button-secondary-background--hover: var(--pz-glass) / .26 !important; --ig-colors-button-secondary-text: from var(--pz-fg) r g b !important; --ig-secondary-button-background: var(--pz-glass) / .13 !important; --ig-secondary-button-hover: var(--pz-glass) / .26 !important;
+  --font-family-system: var(--pz-font) !important;
+}
+html, body { background: transparent !important; } html { background: var(--pz-b0) !important; }
+
+/* One class for one property, and the class is named after what it says, so these stay: .xvbhtw8 paints the page's ground, .xixxii4 is fixed, .x10l6tqk absolute, .x7r02ix paints a dialog.
+   What floats over the page must not be clear like the page itself */
+._acum, :is(.xixxii4, .x10l6tqk).xvbhtw8:not(:has(main)), :is(.xixxii4, .x10l6tqk):not(:has(main)) > .xvbhtw8, :is(.xixxii4, .x10l6tqk):not(:has(main)) > * > .xvbhtw8, .x7r02ix, [role=dialog] [role=menu] { background: var(--pz-menu) !important; backdrop-filter: var(--pz-frost); box-shadow: var(--pz-rim); }
+.x7r02ix { border-radius: var(--pz-round) !important; animation: pz-pop var(--pz-t) var(--pz-ease); }
+
+/* posts */
+article { background: var(--pz-card); border-radius: var(--pz-round); box-shadow: var(--pz-rim), 0 8px 24px rgb(0 0 0 / .16); animation: pz-rise var(--pz-t) var(--pz-glide) backwards; }
+main a[role=link]:is([href*="/p/"], [href*="/reel/"]):has(img) { display: block; border-radius: 14px; overflow: hidden; margin: 3px; transition: transform var(--pz-t) var(--pz-ease), box-shadow .3s; } main a[role=link]:is([href*="/p/"], [href*="/reel/"]):has(img):hover { transform: scale(1.02); box-shadow: 0 14px 34px rgb(0 0 0 / .3); }
+article a[role=link]:has(img) { display: revert-layer; margin: 0; }
