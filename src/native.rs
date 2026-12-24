@@ -222,6 +222,22 @@ mod os {
     }
 }
 pub use os::{focus, has_focus, hide, init, place};
+
+/// Ends the process at once, without the clean-up that may be what hangs.
+pub fn exit() {
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+        TerminateProcess(GetCurrentProcess(), 0);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        unsafe extern "C" {
+            safe fn _exit(code: i32) -> !;
+        }
+        _exit(0)
+    }
+}
 #[cfg(windows)]
 pub use os::destroy;
 #[cfg(target_os = "linux")]

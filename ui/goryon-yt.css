@@ -10,6 +10,8 @@ ytd-app :is(#page-manager, ytd-browse, ytd-search, ytd-watch-flexy, ytd-two-colu
 ytd-feed-filter-chip-bar-renderer #chips-wrapper { background: none !important; }
 ytd-app, ytd-popup-container, ytd-app :is(yt-formatted-string, yt-attributed-string, span, a, h1, h2, h3, button, input, #video-title) { font-family: var(--gf) !important; }
 
+#cinematics-container, #cinematics-full-bleed-container, #cinematics, #cinematic-container, #cinematic-shorts-scrim { display: none !important; }
+
 /* top bar */
 #masthead-container ytd-masthead, #background.ytd-masthead { background: #ff0 !important; }
 ytd-masthead { border-bottom: 4px solid #111; box-shadow: 0 5px 0 #1115; }
@@ -39,7 +41,7 @@ ytd-comment-thread-renderer, ytd-comments-header-renderer { padding: 14px !impor
 :is(ytd-thumbnail, yt-thumbnail-view-model, .ytThumbnailViewModelHost, ytd-playlist-thumbnail) :is(a#thumbnail, .ytThumbnailViewModelImage), ytd-thumbnail a.ytd-thumbnail { outline: 3px solid #111; outline-offset: -1px; } ytd-rich-metadata-renderer, ytd-watch-metadata #description { background: #6be00e !important; box-shadow: inset 0 0 0 2.5px #111; }
 #video-title, h3 a, h3 span, h1 { font-weight: 800 !important; } yt-img-shadow#avatar, #avatar-link yt-img-shadow, yt-img-shadow.ytd-video-owner-renderer, .ytSpecAvatarShapeAvatarSizeMedium { box-shadow: 0 0 0 2.5px #111; }
 tp-yt-paper-dialog, ytd-menu-popup-renderer, ytd-multi-page-menu-renderer, yt-sheet-view-model { background: #ff0 !important; border: 3px solid #111 !important; border-radius: 20px 15px 22px 14px !important; }
-yt-page-navigation-progress #progress { background: #8d0f12 !important; } ytd-app ::selection { background: #8d0f12; color: #fff; } html { scrollbar-color: #111 #6be00e; }
+ytd-app [class*=MetapanelViewModel] a { color: #fff !important; } yt-contextual-sheet-layout { background: transparent !important; } yt-page-navigation-progress #progress { background: #8d0f12 !important; } ytd-app ::selection { background: #8d0f12; color: #fff; } html { scrollbar-color: #111 #6be00e; }
 
 /* player */
 #movie_player { font-family: var(--gf) !important; } ytd-watch-flexy:not([fullscreen]) #ytd-player { outline: 4px solid #111; box-shadow: 7px 8px 0 4px #1118; }
@@ -51,8 +53,9 @@ yt-page-navigation-progress #progress { background: #8d0f12 !important; } ytd-ap
 :is(#metadata-line, #metadata, ytd-video-meta-block, ytd-channel-name, .metadata-snippet-text, .ytContentMetadataViewModelMetadataRow, ytd-video-owner-renderer, #description-text) :is(span, a, yt-formatted-string, .yt-core-attributed-string), .metadata-snippet-text { color: #1f3d05 !important; font-weight: 600; }
 ytd-masthead #end a :is(div, span, yt-icon), ytd-masthead #end yt-button-shape a { color: #111 !important; font-family: var(--gf) !important; }
 yt-live-chat-app, yt-live-chat-renderer, yt-live-chat-app * { --yt-live-chat-background-color: #ff0 !important; --yt-live-chat-header-background-color: #6be00e !important; --yt-live-chat-action-panel-background-color: #ff0 !important; --yt-live-chat-primary-text-color: #111 !important; --yt-live-chat-secondary-text-color: #1f3d05 !important; --yt-live-chat-vem-background-color: #6be00e !important; --yt-live-chat-secondary-background-color: #ff0 !important; }
-yt-live-chat-app, yt-live-chat-app #contents, yt-live-chat-header-renderer { font-family: var(--gf) !important; } yt-live-chat-renderer { background: #ff0 !important; } #chat.ytd-watch-flexy { border: 3px solid #111 !important; border-radius: 22px 17px 25px 15px !important; overflow: hidden; box-shadow: 5px 6px 0 #1118; }
+yt-live-chat-app, yt-live-chat-app #contents, yt-live-chat-header-renderer { font-family: var(--gf) !important; } yt-live-chat-renderer, yt-live-chat-message-renderer, yt-live-chat-restricted-participation-renderer { background: #ff0 !important; } yt-live-chat-app :is(yt-live-chat-header-renderer, yt-live-chat-message-renderer, yt-live-chat-restricted-participation-renderer, tp-yt-paper-listbox, ytd-menu-popup-renderer, yt-live-chat-banner-renderer #message) :is(*, #label-text, #subtext) { color: #111 !important; } yt-live-chat-app a { color: #8d0f12 !important; } yt-live-chat-app tp-yt-paper-listbox, yt-live-chat-banner-renderer { background: #ff0 !important; } #chat.ytd-watch-flexy { border: 3px solid #111 !important; border-radius: 22px 17px 25px 15px !important; overflow: hidden; box-shadow: 5px 6px 0 #1118; }
 #movie_player { background: #111 !important; } ytd-app a:is(.yt-core-attributed-string__link, .ytAttributedStringLink, .yt-simple-endpoint.yt-formatted-string) { color: #8d0f12 !important; font-weight: 700; }
 .ytSpecButtonShapeNextFilled, .yt-spec-button-shape-next--filled { background: #8d0f12 !important; color: #fff !important; } :is(.ytSpecButtonShapeNextFilled, .yt-spec-button-shape-next--filled) * { color: #fff !important; }
 yt-tab-group-shape { background: #ff0 !important; border: 3px solid #111; border-radius: var(--wob); padding: 0 14px !important; } yt-tab-shape * { color: #111 !important; font-weight: 700 !important; }
 #content-wrapper.ytd-feed-nudge-renderer { background: #ff0 !important; border: 3px solid #111; border-radius: 20px !important; }
+yt-live-chat-banner-renderer yt-icon:not(yt-live-chat-author-chip *), .ytSearchboxComponentSearchButton, .ytSearchboxComponentSearchButton * { color: #111 !important; } ytd-app button:is(:disabled, [aria-disabled=true]) * { color: #4c6129 !important; }

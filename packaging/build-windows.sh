@@ -2,6 +2,7 @@
 # Builds PrizmaSetup.exe on Linux. Needs: rustup 1.98.1 + x86_64-pc-windows-msvc, cargo-xwin, llvm, wine, python3-pillow, xz.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+packaging/motor.sh
 export PATH="$HOME/.cargo/bin:$PATH"
 T=x86_64-pc-windows-msvc
 export RUSTFLAGS="-C target-feature=+crt-static --remap-path-prefix=$HOME=" # no user name in the published program

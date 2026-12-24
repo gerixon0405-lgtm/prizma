@@ -80,9 +80,12 @@ struct State {
     next: i32,
     keys: HashSet<String>,
     edits: Map<String, Value>,
-    goryon: bool,
+    /// How YouTube should look, see `look()` in app.js; null: as it is.
+    look: Value,
     replies: HashMap<i32, Reply>,
     hwvideo: bool,
+    /// Browsers asked for but not there yet, with their window: it must not go away under them.
+    creating: HashMap<i64, i32>,
     first_url: HashMap<i64, String>,
     /// The next download asks where to go.
     save_as: bool,
@@ -310,12 +313,16 @@ fn create(role: Role, url: &str, r: Rect) {
     let style = if matches!(role.kind, Kind::Popup | Kind::Bg) { RuntimeStyle::ALLOY } else { RuntimeStyle::CHROME };
     let info = WindowInfo { runtime_style: style, ..Default::default() }.set_as_child(w.window_handle(), &r);
     // our script must be registered before the page starts, so such a tab opens blank first
-    let wait = role.kind == Kind::Tab && page_script(&host_of(url)).is_some();
+    let wait = role.kind == Kind::Tab && page_script(role.id, &host_of(url)).is_some();
     if wait {
         st(|s| s.first_url.insert(role.id, url.into()));
     }
     let url = if wait { "about:blank" } else { url };
-    browser_host_create_browser(Some(&info), Some(&mut PClient::new(role)), Some(&url.into()), Some(&BrowserSettings::default()), None, None);
+    st(|s| s.creating.insert(role.id, role.win));
+    let asked = browser_host_create_browser(Some(&info), Some(&mut PClient::new(role)), Some(&url.into()), Some(&BrowserSettings::default()), None, None);
+    if asked == 0 {
+        st(|s| s.creating.remove(&role.id));
+    }
 }
 
 /// Shows the tabs the interface laid out, hides every other one.
@@ -353,6 +360,8 @@ fn apply_layout(win: i32) {
 const PAGE_JS: &str = include_str!("../ui/page.js");
 const EDITOR_JS: &str = include_str!("../ui/editor.js");
 const ROOM_JS: &str = include_str!("../ui/room.js");
+const YT_JS: &str = include_str!("../ui/yt.js");
+const YT_CSS: &str = include_str!("../ui/yt.css");
 const GORYON_JS: &str = include_str!("../ui/goryon-yt.js");
 const GORYON_CSS: &str = include_str!("../ui/goryon-yt.css");
 const LOGO: &[u8] = include_bytes!("../ui/goryon.webp");
@@ -373,14 +382,17 @@ fn is_youtube(host: &str) -> bool {
 }
 
 /// The script a site gets before its own code runs; None (zero cost) for untouched sites.
-fn page_script(host: &str) -> Option<String> {
-    let (site, goryon) = st(|s| (s.edits.get(host).cloned(), s.goryon && is_youtube(host)));
-    if site.is_none() && !goryon {
+fn page_script(id: i64, host: &str) -> Option<String> {
+    let (site, look) = st(|s| (s.edits.get(host).cloned(), if is_youtube(host) { s.look.clone() } else { Value::Null }));
+    if site.is_none() && look.is_null() {
         return None;
     }
-    let chat = if goryon { " || location.pathname.startsWith('/live_chat')" } else { "" }; // the chat is a frame, but gets the theme too
+    let chat = if !look.is_null() { " || location.pathname.startsWith('/live_chat')" } else { "" }; // the chat is a frame, but gets the theme too
     let mut js = format!("if (top === self{chat}) {{ {PAGE_JS}\nPZ.start(top === self ? {} : null);\n", site.unwrap_or(Value::Null));
-    if goryon {
+    if !look.is_null() {
+        js += &format!("(({YT_JS}))({}, {look}, {id});\n", json!(YT_CSS));
+    }
+    if look["kind"] == "goryon" {
         js += &format!("(({GORYON_JS}))({}, {}, {});\n", json!(GORYON_CSS), json!(data_url("image/webp", LOGO)), json!(data_url("image/webp", ICON)));
     }
     Some(js + "}")
@@ -391,7 +403,7 @@ fn prepare_page(id: i64, url: &str, then: impl FnOnce() + 'static) {
     if let Some(old) = st(|s| s.tabs.get_mut(&id).and_then(|t| t.script.take())) {
         cdp(&b, "Page.removeScriptToEvaluateOnNewDocument", json!({ "identifier": old }), None);
     }
-    if let Some(js) = page_script(&host_of(url)) {
+    if let Some(js) = page_script(id, &host_of(url)) {
         cdp(&b, "Page.addScriptToEvaluateOnNewDocument", json!({ "source": js, "worldName": WORLD }), Some(Box::new(move |v| {
             st(|s| if let Some(t) = s.tabs.get_mut(&id) { t.script = v["identifier"].as_str().map(Into::into) });
             then();
@@ -400,17 +412,21 @@ fn prepare_page(id: i64, url: &str, then: impl FnOnce() + 'static) {
 }
 
 /// Injects the editor into the open page, in an isolated world the page cannot reach.
+/// Runs a script once, now, in the page and its frames.
+fn run_now(b: &Browser, js: String) {
+    let b2 = b.clone();
+    cdp(b, "Page.addScriptToEvaluateOnNewDocument", json!({ "source": js, "worldName": WORLD, "runImmediately": true }), Some(Box::new(move |v| {
+        cdp(&b2, "Page.removeScriptToEvaluateOnNewDocument", json!({ "identifier": v["identifier"] }), None);
+    })));
+}
+
 fn start_editor(id: i64) {
     let Some(b) = tab(id) else { return };
     let host = host_of(&b.main_frame().map(|f| us(&f.url())).unwrap_or_default());
     let site = st(|s| s.edits.get(&host).cloned()).unwrap_or(Value::Null);
     cdp(&b, "Runtime.enable", json!({}), None); // V8 adds bindings to new worlds only while this is on
     cdp(&b, "Runtime.addBinding", json!({ "name": "pzSend", "executionContextName": WORLD }), None);
-    let js = format!("if (top === self) {{ {PAGE_JS}\n{EDITOR_JS}\nPZ.edit({site}); }}");
-    let b2 = b.clone();
-    cdp(&b, "Page.addScriptToEvaluateOnNewDocument", json!({ "source": js, "worldName": WORLD, "runImmediately": true }), Some(Box::new(move |v| {
-        cdp(&b2, "Page.removeScriptToEvaluateOnNewDocument", json!({ "identifier": v["identifier"] }), None);
-    })));
+    run_now(&b, format!("if (top === self) {{ {PAGE_JS}\n{EDITOR_JS}\nPZ.edit({site}); }}"));
 }
 
 /// Starts or stops reporting from the tab a room watches together, or passes a message to it.
@@ -490,7 +506,8 @@ fn describe_ext(list: Value) -> Value {
         let Some(dir) = dir else { continue };
         let m = read_json(&dir.join("manifest.json"));
         let page = |p: &Value| p.as_str().map(|p| format!("chrome-extension://{id}/{}", p.trim_start_matches('/')));
-        let icon = m["icons"].as_object().and_then(|i| i.iter().max_by_key(|(k, _)| k.parse::<u32>().ok().filter(|s| *s <= 128))).and_then(|(_, v)| v.as_str());
+        let action = &m["action"]["default_icon"];
+        let icon = m["icons"].as_object().or(action.as_object()).and_then(|i| i.iter().max_by_key(|(k, _)| k.parse::<u32>().ok().filter(|s| *s <= 128))).and_then(|(_, v)| v.as_str()).or(action.as_str());
         let icon = icon.and_then(|p| fs::read(dir.join(p.trim_start_matches('/'))).ok()).map(|b| data_url("image/png", &b));
         out.push(json!({ "id": id, "name": e["name"], "enabled": e["state"] == "ENABLED", "icon": icon,
             "popup": page(&m["action"]["default_popup"]), "options": page(&m["options_ui"]["page"]).or_else(|| page(&m["options_page"])) }));
@@ -760,6 +777,9 @@ fn command(win: i32, m: Value) {
             let p = json!({ "format": "webp", "quality": 80, "optimizeForSpeed": true });
             cdp(&b, "Page.captureScreenshot", p, Some(Box::new(move |v| ui(win, json!({ "t": "shot", "id": id, "data": v["data"] })))));
         },
+        "zoom" => if let Some(h) = st(|s| s.wins.get(&win).and_then(|w| w.ui.clone())).and_then(|b| b.host()) {
+            h.set_zoom_level(m["z"].as_f64().unwrap_or(1.0).clamp(0.5, 3.0).log(1.2));
+        },
         "edit" => start_editor(id),
         "room" => room(id, m),
         "friends" => ui(win, json!({ "t": "friends", "data": read_json(&profile_dir().join("friends.json")) })),
@@ -784,17 +804,22 @@ fn command(win: i32, m: Value) {
             }
         }
         "keys" => st(|s| s.keys = m["list"].as_array().into_iter().flatten().filter_map(|k| k.as_str().map(Into::into)).collect()),
-        "goryon" => {
-            let on = m["on"] == true;
-            if st(|s| std::mem::replace(&mut s.goryon, on)) == on {
-                return; // sent on every settings change; reload YouTube only when it really flips
+        "look" => {
+            let now = m["look"].clone();
+            let was = st(|s| std::mem::replace(&mut s.look, now.clone()));
+            if was == now {
+                return; // sent on every settings change
             }
             let open: Vec<_> = st(|s| s.tabs.iter().map(|(id, t)| (*id, t.browser.clone())).collect());
             for (id, b) in open {
                 let url = b.main_frame().map(|f| us(&f.url())).unwrap_or_default();
                 if is_youtube(&host_of(&url)) {
                     prepare_page(id, &url, || {});
-                    b.reload();
+                    if was["kind"] == "goryon" || now["kind"] == "goryon" {
+                        b.reload();
+                    } else {
+                        run_now(&b, format!("if (top === self || location.pathname.startsWith('/live_chat')) {{ {PAGE_JS}\n(({YT_JS}))({}, {now}, {id}); }}", json!(YT_CSS)));
+                    }
                 }
             }
         }
@@ -1109,7 +1134,7 @@ wrap_life_span_handler! {
         }
         fn on_after_created(&self, b: Option<&mut Browser>) {
             let (Some(b), Role { kind, win, id }) = (b, self.role) else { return };
-            st(|s| s.browsers += 1);
+            st(|s| { s.browsers += 1; s.creating.remove(&id) });
             let observer = b.host().and_then(|h| h.add_dev_tools_message_observer(Some(&mut PObserver::new(self.role))));
             if kind == Kind::Ui {
                 st(|s| {
@@ -1177,7 +1202,7 @@ wrap_life_span_handler! {
 
 /// Second half of closing a window: its tabs are gone, now the window itself may go.
 fn finish_close(win: i32) {
-    let w = st(|s| (!s.tabs.values().any(|t| t.win == win)).then(|| s.wins.get(&win).filter(|w| w.closing).map(|w| w.window.clone())).flatten());
+    let w = st(|s| (!s.tabs.values().any(|t| t.win == win) && !s.creating.values().any(|w| *w == win)).then(|| s.wins.get(&win).filter(|w| w.closing).map(|w| w.window.clone())).flatten());
     if let Some(w) = w {
         w.close();
     }
@@ -1594,6 +1619,9 @@ wrap_window_delegate! {
                 tabs.iter().filter_map(|b| b.host()).for_each(|h| h.close_browser(1)); // a second click on X tries again
                 return 0;
             }
+            if st(|s| s.creating.values().any(|w| *w == self.win)) {
+                return 0; // it closes as soon as it is there, and the window after it
+            }
             st(|s| s.wins.get(&self.win).and_then(|w| w.ui.clone())).and_then(|b| b.host()).map_or(1, |h| h.try_close_browser())
         }
         fn on_window_destroyed(&self, _w: Option<&mut Window>) {
@@ -1651,7 +1679,7 @@ pub fn run(sandbox: *mut c_void) -> i32 {
     st(|s| {
         (s.root, s.profile, s.incognito) = (root, profile, incognito);
         s.edits = read_json(&dir.join("edits.json")).as_object().cloned().unwrap_or_default();
-        s.goryon = settings["theme"] == "goryon";
+        s.look = if settings["theme"] == "goryon" { json!({ "kind": "goryon", "dark": false }) } else { Value::Null };
         s.hwvideo = settings["hwvideo"] == true;
     });
 
@@ -1678,13 +1706,25 @@ pub fn run(sandbox: *mut c_void) -> i32 {
     let last = STATE.with(|s| s.take()); // drop every browser reference before shutdown
     let (installer, restart) = (last.installer.clone(), last.restart);
     drop(last);
+    let after = std::sync::Mutex::new(Some(move || {
+        if let Some(i) = installer {
+            install_update(i, restart);
+        }
+        if incognito {
+            let _ = fs::remove_dir_all(engine);
+        }
+    }));
+    let after = std::sync::Arc::new(after);
+    let finish = move || if let Some(f) = after.lock().unwrap().take() { f() };
+    let late = finish.clone();
+    // Chromium may never come back from here if a tab was only just being created. Left running, it would hold up the update and the next start
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(8));
+        late();
+        native::exit();
+    });
     shutdown();
-    if let Some(i) = installer {
-        install_update(i, restart);
-    }
-    if incognito {
-        let _ = fs::remove_dir_all(engine);
-    }
+    finish();
     0
 }
 

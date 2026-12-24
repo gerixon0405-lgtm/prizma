@@ -24,6 +24,8 @@ A Prizma induláskor és hatóránként megnézi, van-e új verzió. Ha van, sz�
 - **Firefox- és Chrome-bővítmények.** A Firefox-kiegészítőket telepítéskor átalakítja, a uBlock Origin is működik.
 - **Barátok.** Láthatjátok, ki van itt és mit néz. Minden barátnál külön te döntöd el, mit lát belőled: semmit, csak azt, hogy online vagy, a webhely nevét vagy az oldal címét és linkjét is.
 - **Közös böngészés.** Hívj meg bárkit egy kóddal: együtt navigáltok, görgettek, látjátok egymás egérmutatóját, a videó mindenkinél ugyanott tart, és cseveghettek.
+- **Élő adások és videók.** A YouTube-közvetítések, a Twitch és minden más H.264-es videó is megy.
+- **YouTube a böngésző stílusában.** Egy kapcsolóval a YouTube is megkapja a böngésző hátterét, üvegét, színeit és animációit (*Beállítások → Megjelenés*).
 - **Edit mód.** Bármelyik oldalt átszabhatod: áthelyezés, színek, szövegek, képek, rajzolás, saját oldal.
 - **Testreszabás.** Témák, üveghatás, lapok fent, lent, balra vagy jobbra, gombok, billentyűk, animációk, saját CSS.
 - **Profilok, privát ablak, egymás melletti oldalak, oldalsáv.**
@@ -41,6 +43,8 @@ A Prizma induláskor és hatóránként megnézi, van-e új verzió. Ha van, sz�
 
 - Linux: `packaging/install-linux.sh` lefordítja és telepíti. Tesztek: `cargo test --release --lib`
 - Windows-telepítő Linuxon: `packaging/build-windows.sh` (a szükséges eszközök a szkript elején)
+- A motort a `packaging/motor.sh` tölti le, a fordító szkriptek maguktól meghívják. Ez az [anomalyco/cef-builds](https://github.com/anomalyco/cef-builds) CEF-csomagja: ugyanaz a verzió, mint a hivatalos, de H.264- és AAC-dekóderrel. A szkript csak a benne rögzített SHA-256 ujjlenyomatú fájlokat fogadja el.
+- A H.264 és az AAC szabadalmaztatott formátum. Ha továbbadod a Prizmát, neked kell utánajárnod, kell-e hozzá licenc.
 - Új verzió kiadása: `packaging/release.sh 1.2.0 "Mi változott"`. Ezt kapja meg mindenki frissítésként.
 
 | Fájl | Mire való |

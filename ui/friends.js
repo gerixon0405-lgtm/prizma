@@ -166,15 +166,18 @@ function friendsMenu(b) {
     const i = field('Hogyan lássanak a barátaid?', go, nameOf()); function go() { if (!i.value.trim()) return i.focus(); closePops(); friendsCreate(i.value.trim().slice(0, 40)); toast('Kész, van barátkódod 🎉'); }
     pop(b, [h('h3', null, 'Barátok és közös böngészés'), h('p', null, 'Láthatjátok egymást, meghívhatjátok egymást, és együtt nézhettek bármilyen oldalt vagy videót.'), h('p.dim', null, 'Minden barátnál külön te döntöd el, mit lát. Minden üzenet végpontok között titkosított; a közvetítő szerverek csak az IP-címedet látják.'), i, h('div.btns', null, h('button.btn.go', { onclick: go }, 'Bekapcsolom'))], o); return i.focus();
   }
+  pop(b, friendsKids(), o);
+}
+function friendsKids() {
   const L = [...links.values()].sort((a, b) => isOn(b) - isOn(a) || a.f.name.localeCompare(b.f.name, 'hu')), add = field('Barátkód vagy szobakód beillesztése', v => { closePops(); byCode(v) || toast('Ez nem Prizma-kód'); });
-  pop(b, [...[...asks].map(([pub, c]) => h('div.row', null, avatarOf(c), h('span', null, c.name + ' barátnak jelölt'), h('button.btn', { onclick: () => { F.deny.push(pub); asks.delete(pub); saveFriends(); closePops(); friendsDraw(); } }, 'Nem'), h('button.btn.go', { onclick: () => askShare(c.name, 'on', share => befriend(pub, { ...c, share }, true)) }, 'Elfogadom'))),
+  return [...[...asks].map(([pub, c]) => h('div.row', null, avatarOf(c), h('span', null, c.name + ' barátnak jelölt'), h('button.btn', { onclick: () => { F.deny.push(pub); asks.delete(pub); saveFriends(); closePops(); friendsDraw(); } }, 'Nem'), h('button.btn.go', { onclick: () => askShare(c.name, 'on', share => befriend(pub, { ...c, share }, true)) }, 'Elfogadom'))),
     ...[...invites].map(([pub]) => links.get(pub)).filter(Boolean).map(L => h('div.row', null, avatarOf(L.f), h('span', null, L.f.name + ' vár egy szobában'), h('button.btn.go', { onclick: () => askJoin(L) }, 'Megnézem'))), asks.size || invites.size ? h('hr') : null,
     h('h3', null, F.hidden ? 'Barátok (most láthatatlan vagy)' : 'Barátok'), ...L.map(friendRow), L.length ? null : h('p.dim', null, 'Még üres. Küldd el valakinek a kódodat, vagy illeszd be az övét.'), add, h('hr'), item('A barátkódom másolása', 'copy', copyCode),
-    R ? item('A közös szoba megnyitása', 'friends', roomShow) : item('Közös böngészés indítása', 'friends', () => roomNew()), item(F.hidden ? 'Újra látható leszek' : 'Láthatatlan leszek', 'mask', () => { F.hidden = !F.hidden; saveFriends(); shareAll(true); }), item('Beállítások', 'gear', () => { S.page = 'Barátok'; openKind('settings'); redrawSettings(); })], o);
+    R ? item('A közös szoba megnyitása', 'friends', roomShow) : item('Közös böngészés indítása', 'friends', () => roomNew()), item(F.hidden ? 'Újra látható leszek' : 'Láthatatlan leszek', 'mask', () => { F.hidden = !F.hidden; saveFriends(); shareAll(true); }), item('Beállítások', 'gear', () => { S.page = 'Barátok'; openKind('settings'); redrawSettings(); })];
 }
 function friendsDraw() {
   $('[data-b=friends]')?.replaceChildren(icon('friends'), asks.size + invites.size ? h('span.badge') : F && [...links.values()].some(isOn) ? h('span.badge.on') : '');
-  const p = POP.kind === 'friends' && popped(); if (p && !p.contains(document.activeElement)) { const b = $('[data-b=friends]') || $('#toolbar'); POP.kind = ''; friendsMenu(b); }
+  if (F && !popped()?.contains(document.activeElement)) refill('friends', friendsKids);
 }
 function friendsSettings() {
   if (!F) return h('p.dim', null, S.incognito ? 'Privát ablakban nincsenek barátok.' : 'Az eszköztár 👥 gombjával tudod bekapcsolni.');

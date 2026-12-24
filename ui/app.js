@@ -68,12 +68,13 @@ const BUTTONS = {
 const SCHEMA = [
   ['Megjelenés', 'brush', [
     { k: 'theme', n: 'Téma', d: 'aurora', a: 'theme', type: 'theme' }, { k: 'mode', n: 'Világosság', d: 'dark', a: 'mode', opts: { dark: 'Sötét', light: 'Világos' } }, { k: 'accent', n: 'Kiemelőszín', d: '#7c9cff', v: '--accent', type: 'color' },
-    { k: 'wall', n: 'Háttér', d: '', type: 'wall', tall: 1 }, { k: 'font', n: 'Betűtípus', d: '', type: 'text', s: 'Bármely telepített betűtípus neve', ph: 'Rendszer alapértelmezett' }, { k: 'zoom', n: 'Felület mérete', d: 1, v: '--zoom', min: .8, max: 1.5, step: .05, u: '×' }]],
+    { k: 'yt', get hide() { return S.set.theme === 'goryon'; }, n: 'YouTube a böngésző stílusában', d: false, s: 'A YouTube is megkapja a böngésző hátterét, üvegét, színeit és animációit.' },
+    { k: 'wall', n: 'Háttér', d: '', type: 'wall', tall: 1 }, { k: 'font', n: 'Betűtípus', d: '', type: 'text', s: 'Bármely telepített betűtípus neve', ph: 'Rendszer alapértelmezett' }, { k: 'zoom', n: 'Felület mérete', d: 1, late: 1, min: .8, max: 1.5, step: .05, u: '×' }]],
   ['Üveghatás', 'eye', [
     { k: 'lens', n: 'Fénytörés', d: 26, min: 0, max: 80, u: '', s: 'Mennyire hajlítja meg az üveg széle a mögötte lévő képet' }, { k: 'blur', n: 'Elmosás', d: 8, v: '--blur', min: 0, max: 50, u: 'px' }, { k: 'tint', n: 'Üveg sűrűsége', d: 14, v: '--tint', min: 0, max: 80, u: '%' }, { k: 'sat', n: 'Színtelítettség', d: 170, v: '--sat', min: 50, max: 300, u: '%' },
-    { k: 'rim', n: 'Peremfény', d: .6, v: '--rim', min: 0, max: 1, step: .05, u: '' }, { k: 'glow', n: 'A fény kövesse az egeret', d: true }, { k: 'round', n: 'Üveg lekerekítése', d: 18, v: '--round', min: 0, max: 40, u: 'px' }, { k: 'page', n: 'Weboldal lekerekítése', d: 14, v: '--page', min: 0, max: 40, u: 'px' }, { k: 'gap', n: 'Térközök', d: 8, v: '--gap', min: 0, max: 28, u: 'px' }]],
+    { k: 'rim', n: 'Peremfény', d: .6, v: '--rim', min: 0, max: 1, step: .05, u: '' }, { k: 'glow', n: 'A fény kövesse az egeret', d: true }, { k: 'round', n: 'Üveg lekerekítése', d: 18, v: '--round', min: 0, max: 40, u: 'px' }, { k: 'page', n: 'Weboldal lekerekítése', d: 14, v: '--page', min: 0, max: 40, u: 'px' }, { k: 'gap', n: 'Térközök', d: 8, v: '--gap', late: 1, min: 0, max: 28, u: 'px' }]],
   ['Elrendezés', 'win', [
-    { k: 'tabs', n: 'Lapfülek helye', d: 'top', a: 'tabs', opts: { top: 'Fent', bottom: 'Lent', left: 'Balra', right: 'Jobbra' } }, { k: 'shape', n: 'Lapfülek alakja', d: 'round', a: 'shape', opts: { round: 'Lekerekített', pill: 'Kapszula', square: 'Szögletes' } }, { k: 'tabw', n: 'Lapfülek szélessége', d: 210, v: '--tabw', min: 90, max: 340, u: 'px' },
+    { k: 'tabs', n: 'Lapfülek helye', d: 'top', a: 'tabs', opts: { top: 'Fent', bottom: 'Lent', left: 'Balra', right: 'Jobbra' } }, { k: 'shape', n: 'Lapfülek alakja', d: 'round', a: 'shape', opts: { round: 'Lekerekített', pill: 'Kapszula', square: 'Szögletes' } }, { k: 'tabw', n: 'Lapfülek szélessége', d: 210, v: '--tabw', late: 1, min: 90, max: 340, u: 'px' },
     { k: 'rail', n: 'Oldalsáv', d: 'left', a: 'rail', opts: { left: 'Balra', right: 'Jobbra', off: 'Kikapcsolva' } }, { k: 'dock', n: 'Oldalra tett lap', d: 'right', a: 'dock', opts: { left: 'Balra', right: 'Jobbra' } }, { k: 'compact', n: 'Kompakt mód', d: false, a: 'compact' },
     { k: 'bar', n: 'Eszköztár gombjai', d: Object.keys(BUTTONS), type: 'bar', tall: 1, s: 'Húzással rendezd át, kattintással kapcsold ki vagy be' }, { k: 'off', d: ['home'], hide: 1 }]],
   ['Animációk', 'anim', [
@@ -102,9 +103,21 @@ function apply() {
   const pic = S.set.wall === 'img' ? S.wallpaper : '', w = $('#wall');
   w.classList.toggle('pic', !!S.set.wall); w.style.background = pic ? `center/cover url("${pic}")` : S.set.wall && S.set.wall !== 'img' ? S.set.wall : '';
   if (S.set.theme === 'goryon') { w.classList.add('pic'); w.style.background = ''; }
-  send('goryon', { on: S.set.theme === 'goryon' });
+  send('zoom', { z: S.set.zoom }); look();
   toolbar(); rail(); goryonWall(); syncKeys(); relens(); layout();
 }
+/** How YouTube should look: the Goryon theme, the browser's own glass over the same wallpaper, or as it is. */
+let blobs = [], soft = {};
+function look() {
+  const kind = S.set.theme === 'goryon' ? 'goryon' : S.set.yt ? 'glass' : ''; if (kind !== 'glass') return send('look', { look: kind ? { kind, dark: false } : null });
+  const c = getComputedStyle(document.body), anim = S.set.anim, v = {}; for (const k of ['b0', 'b1', 'b2', 'b3', 'b4', 'fg', 'fg2', 'ink', 'accent', 'glass', 'shade', 'blur', 'sat', 'round', 'font', 'ease', 'glide']) v['--pz-' + k] = c.getPropertyValue('--' + k).trim();
+  const ms = anim === 'none' ? 0 : { slide: 320, fade: 220 }[anim] ?? 550; Object.assign(v, { '--pz-lit': S.set.rim ?? .6, '--pz-ms': ms / S.set.speed, '--pz-t': ms / S.set.speed + 'ms', '--pz-far': anim === 'fade' ? '0px' : '26px', '--pz-from': anim === 'spring' ? 'scale(.72,.5)' : 'translateY(-10px)' });
+  if (S.set.wall) blobs = []; else if (document.body.classList.contains('web') || !blobs.length) blobs = $$('#wall i').map(i => { const r = i.getBoundingClientRect(), m = new DOMMatrix(getComputedStyle(i).transform); return [r.x + r.width / 2, r.y + r.height / 2, i.offsetWidth / 2 * Math.hypot(m.a, m.b)].map(Math.round); }); // they stand still while a page covers them
+  if (S.set.wall === 'img' && soft.of !== S.wallpaper) { soft = { of: S.wallpaper }; const i = new Image(); i.src = S.wallpaper; i.decode().then(() => { const k = 900 / i.width, d = h('canvas', { width: 900, height: Math.round(i.height * k) }), x = d.getContext('2d'); x.filter = 'blur(4px)'; x.drawImage(i, 0, 0, d.width, d.height); soft.url = d.toDataURL('image/webp', .8); look(); }, () => {}); }
+  const at = e => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y }; };
+  send('look', { look: { kind, dark: S.set.mode !== 'light', vars: v, wall: { w: innerWidth, h: innerHeight, k: devicePixelRatio, ...at($('#main')), side: S.side ? { id: S.side, ...at($('#side')) } : null, bg: S.set.wall === 'img' ? soft.url ? `center/cover url("${soft.url}")` : '' : S.set.wall, blobs } } });
+}
+const lookSoon = debounce(look, 120);
 const persist = debounce(() => store('settings', S.set), 300);
 function setOpt(k, v) { S.set[k] = v; persist(); apply(); if (['clock', 'hello', 'name', 'finder', 'tiles', 'theme'].includes(k)) refreshStart(); }
 const syncKeys = () => send('keys', { list: Object.keys(ACT).map(a => S.set.keys[a] ?? ACT[a][1]).filter(Boolean).concat([1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => 'ctrl+' + n), 'f5', popped() ? ['escape'] : []) });
@@ -150,23 +163,32 @@ function sendLayout() {
   if (shown(main)) panes.push({ id: main.id, r: round, ...px($('#main').getBoundingClientRect()) });
   if (side && shown(side)) panes.push({ id: side.id, r: round, ...px($('#side').getBoundingClientRect()) });
   $('#main').classList.toggle('live', !!shown(main)); document.body.classList.toggle('web', !!shown(main));
-  const slot = $('.pop .slot'); if (slot && POP.ext) panes.push({ id: POP.ext, r: 10 * k, ...px(slot.getBoundingClientRect()) });
+  const slot = $('.pop:not(.hold) .slot.ready'); if (slot && POP.ext) panes.push({ id: POP.ext, r: 10 * k, ...px(slot.getBoundingClientRect()) });
   // offsets, not client rects: the opening animation scales them
   const box = e => new DOMRect(e.offsetLeft, e.offsetTop, e.offsetWidth, e.offsetHeight);
-  const holes = $$('.pop').map(p => ({ r: 30 * k, ...px(box(p), 14) })).concat($$('.toast').map(t => ({ r: 22 * k, ...px(t.getBoundingClientRect()) })));
-  const msg = { panes, holes }, j = JSON.stringify(msg); if (j !== last) { last = j; send('layout', msg); }
+  const holes = $$('.pop:not(.hold)').map(p => ({ r: 30 * k, ...px(box(p), 14) })).concat($$('.toast').map(t => ({ r: 22 * k, ...px(t.getBoundingClientRect()) })));
+  const msg = { panes, holes }, j = JSON.stringify(msg); if (j !== last) { last = j; send('layout', msg); if (S.set.yt) lookSoon(); }
 }
 // X11 tells the new size before the new state, and a window that opens maximized is ready before this page
 let settle; const askBounds = () => { clearTimeout(settle); settle = setTimeout(() => send('win', { a: 'bounds' }), 200); }; addEventListener('resize', askBounds); askBounds();
 new ResizeObserver(layout).observe($('#main')); new ResizeObserver(layout).observe($('#side')); addEventListener('resize', layout);
-/** Shows a still of the pages under open menus, so the glass bends the real page. */
-function freeze() { for (const t of [cur(), tabOf(S.side)]) if (t?.live) send('shot', { id: t.id }); }
+/** Takes stills of the pages. A menu needs them before it opens: they fill the place cut out for it, and its glass bends them. */
+let still = null;
+function freeze() {
+  if (still && Date.now() - still.at < 400) return still.done;
+  const left = new Set([cur(), tabOf(S.side)].filter(t => t?.live).map(t => t.id)), my = still = { at: Date.now(), left };
+  my.done = left.size ? new Promise(f => { my.ok = f; setTimeout(f, 300); }) : Promise.resolve(); for (const id of left) send('shot', { id });
+  setTimeout(thaw, 800); return my.done;
+}
+const thaw = () => { if (!popped()) for (const p of $$('.pane')) p.style.backgroundImage = ''; };
 
 // ---------------------------------------------------------------- tabs
 function drawTab(t) {
   const el = t.el ||= h('div.tab.new', { role: 'tab', onpointerdown: e => { if (e.button === 1) { e.preventDefault(); closeTab(t.id); } else if (e.button === 0 && !e.target.closest('.x')) activate(t.id); }, oncontextmenu: e => { e.preventDefault(); tabMenu(t, e); }, onanimationend: () => t.el.classList.remove('new') });
   el.title = t.title || t.url || ''; el.setAttribute('aria-selected', t.id === S.active);
-  el.replaceChildren(t.loading ? h('span.spin') : t.kind === 'web' ? face(t) : icon({ settings: 'gear', room: 'friends' }[t.kind] || 'home'), h('b', null, name(t)), t.muted ? icon('mute') : '', h('button.x', { title: 'Bezárás', onclick: () => closeTab(t.id) }, icon('stop')));
+  const key = [t.loading, t.kind, t.icon, t.url, name(t), t.muted, S.set.theme].join('\n'), same = el.key === key; el.key = key;
+  if (!same) el.replaceChildren( // a new icon element is empty for a frame
+    t.loading ? h('span.spin') : t.kind === 'web' ? face(t) : icon({ settings: 'gear', room: 'friends' }[t.kind] || 'home'), h('b', null, name(t)), t.muted ? icon('mute') : '', h('button.x', { title: 'Bezárás', onclick: () => closeTab(t.id) }, icon('stop')));
   el.classList.toggle('on', t.id === S.active); el.classList.toggle('side', t.id === S.side); el.classList.toggle('pin', !!t.pin); el.classList.toggle('asleep', t.kind === 'web' && !t.live);
   return el;
 }
@@ -174,10 +196,27 @@ const name = t => t.kind === 'settings' ? 'Beállítások' : t.kind === 'start' 
 function drawTabs() {
   const box = $('#tabs'); S.tabs.sort((a, b) => !!b.pin - !!a.pin);
   S.tabs.forEach(drawTab); const want = S.tabs.map(t => t.el), have = $$('.tab:not(.bye)', box);
-  if (want.some((e, i) => e !== have[i]) || want.length !== have.length) for (const e of want) box.append(e);
-  requestAnimationFrame(pill); saveSession();
+  if (want.some((e, i) => e !== have[i]) || want.length !== have.length) {
+    const was = [...have, $('#plus')].map(e => [e, e.getBoundingClientRect()]);
+    for (const e of have) if (!want.includes(e)) { e.style.cssText = `left:${e.offsetLeft}px;top:${e.offsetTop}px;width:${e.offsetWidth}px`; e.classList.add('bye'); setTimeout(() => e.remove(), 200); }
+    want.forEach((e, i) => { const at = box.children[i + 1]; if (at !== e) box.insertBefore(e, at || null); }); // the first child is the pill
+    slide(was.filter(([e]) => !e.classList.contains('bye')));
+  }
+  pill(); saveSession();
 }
-function pill() { const e = cur()?.el, p = $('#pill'); if (!e) return; p.style.width = e.offsetWidth + 'px'; p.style.transform = `translate(${e.offsetLeft}px,${e.offsetTop}px)`; e.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
+/** Lets elements that already stand in their new place travel there from where they were seen before. */
+function slide(was) {
+  for (const [e] of was) { e.style.transition = 'none'; e.style.translate = 'none'; }
+  const by = was.map(([e, r]) => { const n = e.getBoundingClientRect(); return [r.x - n.x, r.y - n.y]; });
+  was.forEach(([e], i) => { e.style.translate = `${by[i][0]}px ${by[i][1]}px`; }); $('#tabs').offsetWidth; // makes the browser take the old place as the start
+  for (const [e] of was) e.style.transition = e.style.translate = '';
+}
+function pill() {
+  const e = cur()?.el, p = $('#pill'), b = $('#tabs'), l = S.tabs.at(-1)?.el; if (!e) return;
+  const v = /left|right/.test(S.set.tabs), pad = parseFloat(getComputedStyle(b)[v ? 'paddingBottom' : 'paddingRight']); // offsets: they leave the sliding out
+  b.classList.toggle('spare', (v ? l.offsetTop + l.offsetHeight - b.clientHeight : l.offsetLeft + l.offsetWidth - b.clientWidth) + pad < 2);
+  p.style.width = e.offsetWidth + 'px'; p.style.transform = `translate(${e.offsetLeft}px,${e.offsetTop}px)`; e.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
 new ResizeObserver(() => pill()).observe($('#tabs'));
 
 function newTab(url, { bg, opener, at, side, pin, title, icon: ic, lazy, kind } = {}) {
@@ -214,10 +253,9 @@ function closeTab(id) { const t = tabOf(id); if (!t) return; if (t.live) send('c
 function gone(id) {
   const i = S.tabs.findIndex(t => t.id === id); if (i < 0) return; const [t] = S.tabs.splice(i, 1);
   if (t.kind === 'web') { S.closed.push({ url: t.url, title: t.title, icon: t.icon, at: i }); S.closed.splice(0, S.closed.length - 25); }
-  if (t.el) { t.el.style.flexBasis = t.el.offsetWidth + 'px'; requestAnimationFrame(() => t.el.classList.add('bye')); setTimeout(() => t.el.remove(), 190); }
   if (S.side === id) S.side = 0; if (R?.tab === id) leave();
   if (S.active === id) { const free = S.tabs.filter(x => x.id !== S.side), n = tabOf(t.opener) || S.tabs[i] || S.tabs[i - 1]; const pick = n && n.id !== S.side ? n : free[0]; if (pick) activate(pick.id); else newTab(); }
-  drawTabs(); drawPanes(); setTimeout(pill, 200);
+  drawTabs(); drawPanes();
 }
 const reopen = () => { const c = S.closed.pop(); if (c) newTab(c.url, c); };
 const step = d => { const l = S.tabs.filter(t => t.id !== S.side), i = l.findIndex(t => t.id === S.active); activate(l[(i + d + l.length) % l.length].id); };
@@ -257,7 +295,7 @@ sortable($('#tabs'), '.tab', (a, b) => { S.tabs.splice(b, 0, ...S.tabs.splice(a,
 // tabs on the side: their strip can be made wider or narrower by its edge
 $('#grip').onpointerdown = e => {
   const g = $('#grip'), w0 = S.set.tabw, sign = S.set.tabs === 'right' ? -1 : 1; let w = w0; g.setPointerCapture(e.pointerId);
-  g.onpointermove = m => { w = Math.round(Math.min(340, Math.max(90, w0 + sign * (m.clientX - e.clientX) / S.set.zoom))); document.documentElement.style.setProperty('--tabw', w + 'px'); layout(); };
+  g.onpointermove = m => { w = Math.round(Math.min(340, Math.max(90, w0 + sign * (m.clientX - e.clientX)))); document.documentElement.style.setProperty('--tabw', w + 'px'); layout(); };
   g.onpointerup = () => { g.onpointermove = g.onpointerup = null; if (w !== w0) setOpt('tabw', w); };
 };
 
@@ -328,13 +366,16 @@ function railAdd() { const t = cur(); if (t.kind !== 'web') return toast('Nyiss 
 const POP = {}, popped = () => $('.pop');
 function pop(at, kids, { kind = '', width, keep, center, cls = '' } = {}) {
   const again = popped() && kind && POP.kind === kind; closePops(); if (again && !keep) return;
-  const p = h('div.pop.glass' + cls, null, kids); if (width) p.style.width = width + 'px'; $('#pops').append(p); Object.assign(POP, { kind, keep });
+  const p = h('div.pop.glass.hold' + cls, null, kids); if (width) p.style.width = width + 'px'; $('#pops').append(p); Object.assign(POP, { kind, keep });
   const r = at instanceof Event ? new DOMRect(at.clientX, at.clientY, 0, 0) : at?.getBoundingClientRect(), W = innerWidth, H = innerHeight, w = p.offsetWidth, hh = p.offsetHeight, G = 12;
   const x = center ? (W - w) / 2 : Math.max(G, Math.min(W - w - G, keep ? r.x : r.x + r.width / 2 - w / 2)), y = center ? (H - hh) / 2.4 : r.bottom + 8 + hh > H - G && r.y > H / 2 ? r.y - hh - 8 : r.bottom + 8;
   p.style.left = x + 'px'; p.style.top = Math.max(G, y) + 'px'; p.style.setProperty('--ox', center ? '50%' : r.x + r.width / 2 - x + 'px');
-  new ResizeObserver(layout).observe(p); freeze(); relens(); sendLayout(); syncKeys(); return p;
+  new ResizeObserver(layout).observe(p); relens(); syncKeys(); freeze().then(() => { p.classList.remove('hold'); sendLayout(); }); return p;
 }
-function closePops() { const p = popped(); if (!p) return; if (POP.ext) send('popup', { url: 'about:blank' }); p.remove(); for (const k in POP) delete POP[k]; $$('.pane').forEach(x => x.style.backgroundImage = ''); sendLayout(); syncKeys(); }
+/** New contents for a menu that is open, without playing its opening again. */
+function refill(kind, kids) { const p = popped(); if (POP.kind === kind && !p.matches(':active')) p.replaceChildren(...h('div', null, kids()).childNodes); }
+function closePops() { const p = popped(); if (!p) return; if (POP.ext) send('popup', { url: 'about:blank' }); p.remove(); for (const k in POP) delete POP[k]; sendLayout(); syncKeys(); setTimeout(thaw, 150); }
+addEventListener('pointerdown', e => { if (!popped() && e.target.closest('#toolbar .ib')) freeze(); }, true); // the still is ready by the time the click opens a menu
 addEventListener('pointerdown', e => { if (popped() && !e.target.closest('.pop') && !POP.keep?.parentNode.contains(e.target)) { closePops(); e.target.closest('button')?.addEventListener('click', c => c.stopImmediatePropagation(), { capture: true, once: true }); } }, true);
 const item = (t, ic, f, hint) => h('button.row', { onclick: () => { closePops(); f(); } }, icon(ic), h('span', null, t), hint ? h('small', null, hint) : null);
 const act = (a, ic) => item(ACT[a][0], ic, ACT[a][2], keyName(S.set.keys[a] ?? ACT[a][1]));
@@ -345,7 +386,7 @@ function mainMenu(b) {
   const z = a => () => nav(a);
   pop(b, [act('newtab', 'plus'), act('win', 'win'), act('incog', 'mask'), h('hr'), act('hist', 'hist'), act('dls', 'dl'), item('Bővítmények kezelése', 'ext', () => newTab('chrome://extensions/')), h('hr'),
     h('div.row', null, icon('search'), h('span', null, 'Nagyítás'), h('button.btn', { onclick: z('out') }, '−'), h('button.btn', { onclick: z('reset') }, '100%'), h('button.btn', { onclick: z('in') }, '+')),
-    item('Keresés az oldalon', 'find', z('find'), 'Ctrl + F'), item('Nyomtatás', 'print', z('print'), 'Ctrl + P'), item('Oldal mentése', 'dl', z('savepage')), item('Oldal forrása', 'code', z('source')), item('Fejlesztői eszközök', 'code', z('devtools'), 'F12'), h('hr'), act('full', 'full'), act('settings', 'gear'),
+    item('Keresés az oldalon', 'find', z('find'), 'Ctrl + F'), item('Nyomtatás', 'print', z('print'), 'Ctrl + P'), item('Oldal mentése', 'dl', z('savepage')), item('Oldal forrása', 'code', z('source')), item('Fejlesztői eszközök', 'code', z('devtools'), 'F12'), h('hr'), /^https:\/\/([\w-]+\.)*youtube\.com\//.test(cur()?.url) && S.set.theme !== 'goryon' ? item(S.set.yt ? 'A YouTube eredeti kinézete' : 'YouTube a böngésző stílusában', 'brush', () => setOpt('yt', !S.set.yt)) : null, act('full', 'full'), act('settings', 'gear'),
     item(UP ? `Frissítés: ${UP.version}` : 'Frissítés keresése', 'dl', () => UP ? updateAsk() : updateCheck(true), 'Prizma ' + S.version)], { kind: 'menu' });
 }
 function tabMenu(t, e) {
@@ -355,12 +396,13 @@ function sideMenu(b) {
   if (S.side) return toggleSide(); const others = S.tabs.filter(t => t.kind === 'web' && t.id !== S.active), c = cur();
   pop(b, [h('h3', null, 'Mi kerüljön oldalra?'), c.kind === 'web' ? item('Ez az oldal', 'split', () => { const id = c.id; newTab(); dock(id); }) : null, ...others.map(t => h('button.row', { onclick: () => { closePops(); dock(t.id); } }, face(t), h('span', null, name(t)))), others.length || c.kind === 'web' ? h('hr') : null, ...S.favs.slice(0, 8).map(f => h('button.row', { onclick: () => { closePops(); newTab(f.url, { side: true, title: f.title, icon: f.icon }); } }, face({ guess: 1, ...f }), h('span', null, f.title)))], { kind: 'side' });
 }
-function dlMenu(b) {
+function dlKids() {
   const size = n => n > 1e9 ? (n / 1e9).toFixed(2) + ' GB' : n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.ceil(n / 1e3) + ' kB', l = [...S.dls.values()].reverse();
   const ctl = (d, a, n) => h('button.btn', { onclick: () => send('dl', { id: d.id, a, path: d.path }) }, n);
   const rows = () => l.length ? l.map(d => h('div.row', null, h('div', { style: 'flex:1;min-width:0;display:grid;gap:5px' }, h('div', { style: 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, d.name), d.done || d.dead ? null : h('div.bar', null, h('i', { style: `width:${Math.max(0, d.pct)}%` })), h('div.dim', null, d.done ? `Kész · ${size(d.total)}` : d.dead ? 'Megszakadt' : `${size(d.got)} / ${d.total > 0 ? size(d.total) : '?'} · ${size(d.speed)}/s`)), ...(d.done ? [ctl(d, 'reveal', 'Mappa')] : d.dead ? [] : [ctl(d, d.paused ? 'resume' : 'pause', d.paused ? 'Folytat' : 'Szünet'), ctl(d, 'cancel', '✕')]))) : [h('p.dim', null, 'Ebben a munkamenetben még nem töltöttél le semmit.')];
-  pop(b, [h('h3', null, 'Letöltések'), ...rows(), h('hr'), act('dls', 'dl')], { kind: 'dl', width: 400 });
+  return [h('h3', null, 'Letöltések'), ...rows(), h('hr'), act('dls', 'dl')];
 }
+const dlMenu = b => pop(b, dlKids(), { kind: 'dl', width: 400 });
 function profileMenu(b) {
   pop(b, [h('h3', null, S.incognito ? 'Privát ablak' : 'Profilok'), S.incognito ? h('p.dim', null, 'Bezáráskor az előzmények, sütik és űrlapadatok törlődnek. A letöltött fájlok megmaradnak.') : null,
     ...S.profiles.map(p => h('button.row', { onclick: () => { closePops(); if (p.id !== S.profile || S.incognito) send('profile', { a: 'open', pid: p.id }); } }, avatarOf(p), h('span', null, p.name), p.id === S.profile && !S.incognito ? h('small', null, 'Ez az') : null)), h('hr'), item('Új profil', 'plus', () => profileForm()), act('incog', 'mask'), item('Profilok kezelése', 'gear', () => { S.page = 'Profilok'; openKind('settings'); redrawSettings(); })], { kind: 'profile', width: 280 });
@@ -374,14 +416,19 @@ function profileForm(p = {}) {
 }
 function extMenu(b) {
   if (S.incognito) return pop(b, [h('h3', null, 'Bővítmények'), h('p.dim', null, 'Privát ablakban a bővítmények ki vannak kapcsolva.')], { kind: 'ext', width: 300 });
-  send('exts'); const l = S.exts;
-  pop(b, [h('h3', null, 'Bővítmények'), !l ? h('div.row', null, h('span.spin'), h('span', null, 'Betöltés…')) : l.length ? h('div.grid', null, l.filter(e => e.enabled).map(e => h('button.cell', { title: e.name, onclick: () => extOpen(b, e), oncontextmenu: v => { v.preventDefault(); if (e.options) { closePops(); newTab(e.options); } } }, e.icon ? h('img.fav', { src: e.icon, alt: '' }) : face({ title: e.name, url: '' }), h('span', null, e.name)))) : h('p.dim', null, 'Még nincs bővítményed. Chrome- és Firefox-kiegészítőt is telepíthetsz.'), h('hr'),
-    item('Chrome Web Store', 'plus', () => newTab('https://chromewebstore.google.com/')), item('Firefox-kiegészítők', 'plus', () => newTab('https://addons.mozilla.org/hu/firefox/')), item('Telepítés fájlból (.xpi, .crx, .zip)', 'dl', () => send('extFile')), item('Kezelés', 'gear', () => newTab('chrome://extensions/'))], { kind: 'ext', width: 340 });
+  send('exts'); pop(b, extKids(), { kind: 'ext', width: 340 });
 }
+function extKids() {
+  const l = S.exts, b = $('[data-b=ext]') || $('#toolbar');
+  return [h('h3', null, 'Bővítmények'), !l ? h('div.row', null, h('span.spin'), h('span', null, 'Betöltés…')) : l.length ? h('div.grid', null, l.filter(e => e.enabled).map(e => h('button.cell', { title: e.name, onclick: () => extOpen(b, e), oncontextmenu: v => { v.preventDefault(); if (e.options) { closePops(); newTab(e.options); } } }, e.icon ? h('img.fav', { src: e.icon, alt: '' }) : face({ title: e.name, url: '' }), h('span', null, e.name)))) : h('p.dim', null, 'Még nincs bővítményed. Chrome- és Firefox-kiegészítőt is telepíthetsz.'), h('hr'),
+    item('Chrome Web Store', 'plus', () => newTab('https://chromewebstore.google.com/')), item('Firefox-kiegészítők', 'plus', () => newTab('https://addons.mozilla.org/hu/firefox/')), item('Telepítés fájlból (.xpi, .crx, .zip)', 'dl', () => send('extFile')), item('Kezelés', 'gear', () => newTab('chrome://extensions/'))];
+}
+const SIZE = {}; // the last size of every add-on's window: next time it opens at that
 function extOpen(b, e) {
   closePops(); if (!e.popup) return e.options ? newTab(e.options) : toast(`${e.name}: nincs saját ablaka, a háttérben dolgozik`);
-  const slot = h('div.slot', { style: 'width:320px;height:240px;display:grid;place-items:center;border-radius:10px;background:#fff2' }, h('span.spin')); pop(b, [slot], { kind: 'extpop' }); POP.ext = -(S.win * 10) - 2;
-  const k = devicePixelRatio; send('popup', { url: e.popup, rect: { w: 320 * k, h: 240 * k } }); layout();
+  const z = S.set.zoom, [w, hh] = SIZE[e.id] || [320, 240], show = () => { slot.classList.add('ready'); layout(); }; // the add-on's window is not enlarged with the interface
+  const slot = h('div.slot', { style: `width:${w / z}px;height:${hh / z}px;display:grid;place-items:center;border-radius:10px;background:#fff2` }, h('span.spin')); pop(b, [slot], { kind: 'extpop' }); Object.assign(POP, { ext: -(S.win * 10) - 2, addon: e.id, show });
+  const k = devicePixelRatio / z; send('popup', { url: e.popup, rect: { w: w * k, h: hh * k } }); setTimeout(show, 1200);
 }
 function xpiAsk(x) {
   pop(null, [h('h3', null, `Telepíted? ${x.name}`), h('p.dim', null, `Verzió: ${x.version}. Ezeket kéri:`), h('p', null, x.perms.length ? x.perms.join(', ').replace('<all_urls>', 'minden webhely adatai') : 'Semmilyen külön engedélyt.'), ...x.notes.map(n => h('p', null, '⚠️ ' + n)), h('div.btns', null, h('button.btn', { onclick: closePops }, 'Mégse'), h('button.btn.go', { onclick: () => { closePops(); send('extLoad', { dir: x.dir }); } }, 'Telepítés'))], { kind: 'xpi', center: true, width: 420 });
@@ -441,7 +488,7 @@ function control(i) {
   const v = S.set[i.k];
   if (i.opts) return h('div.seg', null, Object.entries(i.opts).map(([k, n]) => h('button' + (k === v ? '.on' : ''), { onclick: () => { setOpt(i.k, k); redrawSettings(); } }, n)));
   if (typeof i.d === 'boolean') return h('button.sw', { role: 'switch', 'aria-checked': v, 'aria-label': i.n, onclick: e => { setOpt(i.k, !S.set[i.k]); e.target.setAttribute('aria-checked', S.set[i.k]); } });
-  if (i.min != null) { const o = h('output', null, v + i.u); return h('div', { style: 'display:flex;align-items:center;gap:8px' }, h('input', { type: 'range', min: i.min, max: i.max, step: i.step || 1, value: v, 'aria-label': i.n, oninput: e => { o.textContent = e.target.value + i.u; setOpt(i.k, +e.target.value); } }), o); }
+  if (i.min != null) { const o = h('output', null, v + i.u); return h('div', { style: 'display:flex;align-items:center;gap:8px' }, h('input', { type: 'range', min: i.min, max: i.max, step: i.step || 1, value: v, 'aria-label': i.n, oninput: e => { o.textContent = e.target.value + i.u; if (!i.late) setOpt(i.k, +e.target.value); }, onchange: i.late && (e => setOpt(i.k, +e.target.value)) }), o); } // late: it moves the slider itself, which would run away from the pointer
   if (i.type === 'color') return h('input', { type: 'color', value: v, 'aria-label': i.n, oninput: e => setOpt(i.k, e.target.value) });
   if (i.type === 'text') return h('input.field', { value: v, placeholder: i.ph || '', style: 'max-width:280px', onchange: e => setOpt(i.k, e.target.value.trim()) });
   if (i.type === 'css') return h('textarea.field', { value: v, spellcheck: false, placeholder: '.tab { border-radius: 0 }', oninput: debounce(e => setOpt('css', e.target.value), 400) });
@@ -495,10 +542,11 @@ const ON = {
     apply(); const old = m.session?.tabs || []; let on;
     if (S.set.startup === 'restore' && !m.incognito) for (const t of old) { const n = newTab(t.url, { ...t, lazy: true }); if (t.on) on = n.id; }
     if (m.url) newTab(toUrl(m.url)); else if (S.tabs.length) activate(on || S.tabs[0].id); else if (S.set.startup === 'url' && S.set.homeUrl && !m.incognito) newTab(toUrl(S.set.homeUrl)); else newTab();
-    friendsStart(m.friends); if (S.first) { setTimeout(updateCheck, 8e3); setInterval(updateCheck, 6 * 36e5); setTimeout(oldExts, 1500, m.oldExts); }
+    friendsStart(m.friends); if (S.first) { setTimeout(updateCheck, 8e3); setInterval(updateCheck, 6 * 36e5); setTimeout(oldExts, 1500, m.oldExts); } setTimeout(send, 2500, 'exts');
   },
   tab(m) {
     const t = tabOf(m.id); if (!t) return; const { t: _, id, ...o } = m;
+    if (S.set.theme === 'goryon' && isYT(o.url ?? t.url)) delete o.icon; // the theme's own icon: it would stay in the favourites and the history
     if (o.url !== undefined && o.url !== t.url) { t.icon = ''; } Object.assign(t, o); if (o.icon === null) t.icon = '';
     if ((o.title || o.icon) && S.set.remember && !S.incognito && /^https?:/.test(t.url)) { let e = S.hist.find(x => x.url === t.url); if (!e) { S.hist.unshift(e = { url: t.url, n: 0 }); S.hist.length = Math.min(S.hist.length, 3000); } if (o.title) { e.n++; e.title = o.title; } if (t.icon) e.icon = t.icon; saveHist(); }
     if (o.icon) { const f = S.favs.find(f => site(f.url) === site(t.url)); if (f && f.icon !== o.icon) { f.icon = o.icon; saveFavs(); } }
@@ -509,16 +557,24 @@ const ON = {
   popup(m) { const i = S.tabs.findIndex(t => t.id === m.opener); S.tabs.splice(i + 1, 0, { id: m.id, url: m.url, title: '', kind: 'web', live: true, loading: true, opener: m.opener }); m.bg ? drawTabs() : activate(m.id); },
   open(m) { newTab(toUrl(m.url), m); },
   focus() { if (POP.kind !== 'xpi') closePops(); omni.blur(); document.activeElement?.blur?.(); },
-  shot(m) { if (!popped() || !m.data) return; $(m.id === S.side ? '#side' : '#main').style.backgroundImage = `url(data:image/webp;base64,${m.data}), linear-gradient(#fff, #fff)`; }, // white: pages without a background are transparent here
+  async shot(m) {
+    const my = still, i = new Image(); if (!my?.left.has(m.id)) return;
+    if (m.data) { i.src = 'data:image/webp;base64,' + m.data; await i.decode().catch(() => {}); if (m.id === S.active || m.id === S.side) $(m.id === S.side ? '#side' : '#main').style.backgroundImage = `url(${i.src}), linear-gradient(#fff, #fff)`; } // white: pages without a background are transparent here
+    my.left.delete(m.id); if (!my.left.size) requestAnimationFrame(() => requestAnimationFrame(my.ok)); // painted by then
+  },
   key(m) { if (m.k === 'escape') return closePops(); if (m.k === 'f5') return nav('reload'); if (/^ctrl\+\d$/.test(m.k)) { const n = +m.k[5], l = S.tabs; const t = n === 9 ? l.at(-1) : l[n - 1]; return t && activate(t.id); } const a = Object.keys(ACT).find(a => (S.set.keys[a] ?? ACT[a][1]) === m.k); if (a) ACT[a][2](); },
   do(m) { ({ tab: ACT.newtab, window: ACT.win, incognito: ACT.incog })[m.a][2](); },
   fullscreen(m) { document.body.classList.toggle('full', m.on); layout(); },
   bounds(m) { document.body.classList.toggle('full', m.full && (document.body.classList.contains('full') || cur()?.kind === 'web')); $('#winctl button:nth-child(2)')?.replaceChildren(icon(m.max ? 'rest' : 'max')); layout(); },
   profiles(m) { S.profiles = m.list; toolbar(); redrawSettings(); },
-  exts(m) { S.exts = Array.isArray(m.list) ? m.list : []; if (POP.kind === 'ext' && $('.pop .spin')) { const b = $('[data-b=ext]') || $('#toolbar'); closePops(); extMenu(b); } },
+  exts(m) { S.exts = Array.isArray(m.list) ? m.list : []; refill('ext', extKids); },
   xpi(m) { xpiAsk(m.ext); },
-  popsize(m) { const s = $('.pop .slot'); if (s) { s.style.width = m.w + 'px'; s.style.height = Math.min(m.h, innerHeight - 140) + 'px'; const p = popped(), r = p.getBoundingClientRect(); p.style.left = Math.max(12, Math.min(innerWidth - m.w - 40, r.x)) + 'px'; layout(); } },
-  dl(m) { const fresh = !S.dls.has(m.id), was = S.dls.get(m.id); S.dls.set(m.id, m); if (fresh && !m.done && m.name) toast('Letöltés: ' + m.name); if (m.done && !was?.done) toast('Kész: ' + m.name); const b = $('[data-b=dl]'); if (b) { const busy = [...S.dls.values()].some(d => !d.done && !d.dead); b.replaceChildren(icon('dl'), busy ? h('span.badge') : ''); } if (POP.kind === 'dl') { const at = b || $('#toolbar'); POP.kind = ''; dlMenu(at); } },
+  popsize(m) {
+    const s = $('.pop .slot'), p = popped(), z = S.set.zoom; if (!s || m.w < 40) return; // the blank page left by the previous one
+    SIZE[POP.addon] = [m.w, m.h]; s.style.width = m.w / z + 'px'; s.style.height = Math.min(m.h / z, innerHeight - 140) + 'px'; p.style.left = Math.max(12, Math.min(innerWidth - p.offsetWidth - 12, p.offsetLeft)) + 'px';
+    clearTimeout(POP.t); POP.t = setTimeout(POP.show, 60); layout(); // it grows in steps while it loads
+  },
+  dl(m) { const fresh = !S.dls.has(m.id), was = S.dls.get(m.id); S.dls.set(m.id, m); if (fresh && !m.done && m.name) toast('Letöltés: ' + m.name); if (m.done && !was?.done) toast('Kész: ' + m.name); const b = $('[data-b=dl]'); if (b) { const busy = [...S.dls.values()].some(d => !d.done && !d.dead); b.replaceChildren(icon('dl'), busy ? h('span.badge') : ''); } refill('dl', dlKids); },
   toast(m) { toast(m.text); },
   update(m) {
     if (m.error) { delete UP.pct; if (/^updat/.test(POP.kind)) closePops(); return toast('A frissítés nem sikerült: ' + m.error); }

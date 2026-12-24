@@ -3,6 +3,7 @@
 # --install: csomag helyett rögtön a saját fiókodba telepíti
 set -euo pipefail
 cd "$(dirname "$0")/.."
+packaging/motor.sh
 export RUSTFLAGS="--remap-path-prefix=$HOME=" # no user name in the published program
 nice cargo build --release --bin prizma
 R=target/release; D=target/dist/linux/prizma; mkdir -p target/dist/linux; rm -rf target/dist/linux/prizma; mkdir -p $D/locales
