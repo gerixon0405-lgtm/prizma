@@ -217,8 +217,13 @@ mod os {
     pub fn hide(win: Handle) {
         unsafe { ShowWindow(win.0.cast(), SW_HIDE) };
     }
+    pub fn destroy(win: usize) {
+        unsafe { DestroyWindow(win as _) };
+    }
 }
 pub use os::{focus, has_focus, hide, init, place};
+#[cfg(windows)]
+pub use os::destroy;
 #[cfg(target_os = "linux")]
 pub use os::{on_click, under_pointer, watch};
 

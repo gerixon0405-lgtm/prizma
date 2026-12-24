@@ -303,6 +303,9 @@ fn on_host(win: i32, js: String, reply: Reply) {
 }
 
 fn create(role: Role, url: &str, r: Rect) {
+    if st(|s| s.wins.get(&role.win).is_none_or(|w| w.closing)) {
+        return; // closing a tab wakes the next one, which would keep the window open
+    }
     let Some(w) = window(role.win) else { return };
     let style = if matches!(role.kind, Kind::Popup | Kind::Bg) { RuntimeStyle::ALLOY } else { RuntimeStyle::CHROME };
     let info = WindowInfo { runtime_style: style, ..Default::default() }.set_as_child(w.window_handle(), &r);
@@ -597,6 +600,8 @@ enum Job {
     Started(i64),
     /// The checked installer of a new version, or what went wrong.
     Update(i32, Result<PathBuf, String>),
+    #[cfg(windows)]
+    Destroy(usize),
 }
 wrap_task! {
     struct Later { job: Job }
@@ -614,6 +619,8 @@ wrap_task! {
                     ui(win, json!({ "t": "update", "ready": error.is_none(), "error": error }));
                 }
                 Job::Started(id) => started(id),
+                #[cfg(windows)]
+                Job::Destroy(h) => native::destroy(h),
             }
         }
     }
@@ -1112,6 +1119,10 @@ wrap_life_span_handler! {
                 return cdp(b, "Runtime.addBinding", json!({ "name": "native" }), None);
             }
             st(|s| s.tabs.insert(id, Tab { win, browser: b.clone(), _observer: observer, script: None, placed: UNPLACED, reopen: false, room: None }));
+            if st(|s| s.wins.get(&win).is_none_or(|w| w.closing)) {
+                if let Some(h) = b.host() { h.close_browser(1) } // was still being created when its window began to close
+                return;
+            }
             if kind == Kind::Tab {
                 cdp(b, "Page.enable", json!({}), None);
                 if let Some(url) = st(|s| s.first_url.get(&id).cloned())
@@ -1128,7 +1139,13 @@ wrap_life_span_handler! {
             }
             apply_layout(win);
         }
+        /// Only add-on pages get here. On Windows the default would ask the whole window to close, not just the page in it.
         fn do_close(&self, _b: Option<&mut Browser>) -> i32 {
+            #[cfg(windows)]
+            if let Some(h) = _b.and_then(|b| b.host()) {
+                post_task(ThreadId::UI, Some(&mut Later::new(Job::Destroy(h.window_handle().0 as usize))));
+                return 1;
+            }
             0
         }
         fn on_before_close(&self, _b: Option<&mut Browser>) {
@@ -1574,7 +1591,7 @@ wrap_window_delegate! {
             }
             let tabs: Vec<_> = st(|s| s.tabs.values().filter(|t| t.win == self.win).map(|t| t.browser.clone()).collect());
             if !tabs.is_empty() {
-                if first { tabs.iter().filter_map(|b| b.host()).for_each(|h| h.close_browser(1)); }
+                tabs.iter().filter_map(|b| b.host()).for_each(|h| h.close_browser(1)); // a second click on X tries again
                 return 0;
             }
             st(|s| s.wins.get(&self.win).and_then(|w| w.ui.clone())).and_then(|b| b.host()).map_or(1, |h| h.try_close_browser())
