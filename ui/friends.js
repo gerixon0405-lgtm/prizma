@@ -190,75 +190,148 @@ function friendsSettings() {
 function byCode(q) { q = q.trim(); if (/^PZB-[\w-]+$/.test(q)) { addFriend(q); return true; } if (/^PZR-[\w-]{22}$/.test(q)) { roomEnter(q); return true; } return false; }
 
 // ---------------------------------------------------------------- browsing together
-/** The room: one tab that everybody in it sees and steers. v and by order the page changes, so all end up on the same one. */
+/** The room. One of them shares a tab (`by`): the others get its live picture and act in that very tab, see ui/cast. v counts the changes of who shares, so all end up with the same one. */
 let R = null;
+const ICE = { iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }] }, COLORS = ['#ff6b6b', '#2fb380', '#4c8dff', '#e39a1c', '#b56bff', '#e0559f', '#17a6b8', '#7c8a2e'];
+const paint = id => COLORS[[R.id, ...R.mates.keys()].sort().indexOf(id) % COLORS.length] || COLORS[0], sharing = () => !!R && R.by === R.id, film = (a, ...x) => send('cast', { a, x });
 const cast = async o => { const r = R; if (r) publish(r.topic, await seal(r.key, { ...o, from: r.id, n: stamp() })); };
-function roomNew() {
-  if (!F) return toast('Előbb kapcsold be a barátokat az eszköztáron 👥'); const t = cur().kind === 'settings' ? newTab() : cur();
-  return roomOpen('PZR-' + b64(random(16)), t, t.kind === 'web' ? shareable(t.url) : '');
-}
-function roomEnter(code) { if (!F) return toast(S.incognito ? 'Privát ablakból nem lehet közösen böngészni' : 'Előbb kapcsold be a barátokat az eszköztáron 👥'); if (R?.code === code) return roomShow(); roomOpen(code, newTab(), null); }
-async function roomOpen(code, tab, url) {
-  leave(); const r = { code, ...await derive(unb64(code.slice(4)), 'room'), id: random(8).toHex(), tab: tab.id, v: url ? 1 : 0, by: '', url: url || '', lead: '', follow: url === null, scroll: true, mates: new Map(), log: h('div.log', { role: 'log' }), who: h('div.who') };
-  r.lead = r.by = url ? r.id : ''; R = r; listen(r.topic, b => roomHeard(r, b)); if (tab.live) send('room', { id: tab.id, a: 'on' });
-  r.view = roomView(); r.beat = setInterval(() => { cast({ t: 'here', ...card(), v: r.v, by: r.by, url: r.url }); for (const [id, m] of r.mates) if (Date.now() - m.at > 7e4) roomLeft(id); }, 2e4);
-  cast({ t: 'hi', ...card() }); note(url === null ? 'Csatlakozom…' : 'Kész a szoba. Hívj meg valakit!'); roomShow(); return r;
+const roomSay = () => cast({ t: 'here', ...card(), v: R.v, by: R.by, ...(sharing() ? { info: R.info } : {}) }), note = t => { R.log.append(h('p.dim', null, t)); R.log.scrollTop = 1e6; };
+const noFriends = () => toast(S.incognito ? 'Browsing together does not work in a private window' : 'Turn on friends in the toolbar first 👥');
+async function roomNew() { if (!F) return noFriends(); const t = cur(), r = await roomOpen('PZR-' + b64(random(16))); if (t.kind === 'web' && shareable(t.url)) roomShare(t); else note('Open a page and press “Share this tab”.'); return r; }
+async function roomEnter(code) { if (!F) return noFriends(); if (R?.code === code) return roomShow(); await roomOpen(code); roomWatch(); roomShow(); R.screen.say('Connecting…'); roomWait(1, 9e3); }
+async function roomOpen(code) {
+  leave(); const r = { code, ...await derive(unb64(code.slice(4)), 'room2'), id: random(8).toHex(), tab: 0, v: 0, by: '', info: {}, trail: [], mates: new Map(), log: h('div.log', { role: 'log' }), who: h('div.who') };
+  R = r; r.screen = roomScreen(); r.sound = new Audio(); r.view = roomView(); listen(r.topic, b => roomHeard(r, b));
+  r.beat = setInterval(() => { roomSay(); for (const [id, m] of r.mates) if (Date.now() - m.at > 7e4) roomLeft(id); }, 2e4); cast({ t: 'hi', ...card() }); roomShow(); return r;
 }
 function leave() {
-  const r = R; if (!r) return; cast({ t: 'bye' }); R = null; clearInterval(r.beat); unlisten(r.topic); send('room', { id: r.tab, a: 'off' }); const p = S.tabs.find(t => t.kind === 'room'); if (p) closeTab(p.id); toast('Vége a közös böngészésnek'); drawOmni();
+  const r = R; if (!r) return; cast({ t: 'bye' }); if (sharing()) { film('end'); send('room', { id: r.tab, a: 'off' }); } hang(); R = null; clearInterval(r.beat); clearTimeout(r.again); unlisten(r.topic);
+  for (const t of S.tabs.filter(t => /^(room|watch)$/.test(t.kind))) closeTab(t.id); toast('You left the room'); drawOmni();
 }
+/** Hangs up the picture coming in. */
+function hang() { const r = R; r.pc?.close(); r.pc = r.ch = null; r.can = false; r.screen.video.srcObject = r.sound.srcObject = null; r.screen.mouse({ k: 'gone' }); }
 function roomShow() { const p = S.tabs.find(t => t.kind === 'room'); if (p && S.side === p.id) return; document.documentElement.style.setProperty('--sidew', '300px'); if (tabOf(R.tab)) activate(R.tab); newTab('', { kind: 'room', side: true }); if (p) closeTab(p.id); }
-const note = t => { R.log.append(h('p.dim', null, t)); R.log.scrollTop = 1e6; };
-const invite = async L => { const r = R || await roomNew(); if (!r) return; post(L, { t: 'inv', room: r.code }); note(`Meghívtam: ${L.f.name}`); };
+const roomWatch = () => { if (tabOf(R.tab)?.kind !== 'watch') R.tab = newTab('', { kind: 'watch' }).id; };
+const invite = async L => { const r = R || await roomNew(); if (!r) return; post(L, { t: 'inv', room: r.code }); note(T`Invited: ${L.f.name}`); };
 function askJoin(L) {
   const code = invites.get(L.f.pub), end = () => { invites.delete(L.f.pub); closePops(); friendsDraw(); };
-  pop(null, [h('h3', null, `${L.f.emoji} ${L.f.name} közös böngészésre hív`), h('p', null, 'Egy új lapon nyílik meg, amit néztek. A többi lapodat nem látják.'), h('div.btns', null, h('button.btn', { onclick: end }, 'Most nem'), h('button.btn.go', { onclick: () => { end(); roomEnter(code); } }, 'Csatlakozom'))], { kind: 'invite', center: true, width: 360 });
+  pop(null, [h('h3', null, T`${L.f.emoji} ${L.f.name} invites you to browse together`), h('p', null, 'The shared tab opens here, live. They cannot see your other tabs.'), h('div.btns', null, h('button.btn', { onclick: end }, 'Not now'), h('button.btn.go', { onclick: () => { end(); roomEnter(code); } }, 'Join'))], { kind: 'invite', center: true, width: 360 });
 }
-/** Loads the common page here. From now on this side follows, until its user does something. */
-function drive(url) {
-  const t = tabOf(R.tab); if (!t) return; R.url = url; R.follow = true;
-  if (t.live) send('load', { id: t.id, url }); else { Object.assign(t, { kind: 'web', url, title: '' }); wake(t); drawTabs(); drawPanes(); drawOmni(); }
+
+// ---- the side that shares
+/** Shares a tab of ours from now on, instead of whatever was shared before. */
+function roomShare(t) {
+  const r = R, had = sharing(), old = tabOf(r.tab); if (had && r.tab === t.id) return; if (t.kind !== 'web' || !shareable(t.url)) return toast('This tab cannot be shared');
+  if (had) send('room', { id: r.tab, a: 'off' }); else hang(); r.tab = t.id; r.v++; r.by = r.id; r.info = {}; clearTimeout(r.again); if (old?.kind === 'watch') closeTab(old.id);
+  roomInfo(t); if (t.live) roomFilm(); else wake(t); if (!had) { for (const id of r.mates.keys()) roomCall(id); roomAsk(); } roomDraw();
 }
-/** The user did something in the common tab: what follows is their doing and goes out to the others. */
-function acted(id) { if (R?.tab === id) R.follow = false; }
-/** The common tab arrived at an address. Redirects on the following side stay here, or two logged-in states could bounce forever. */
-function roomMoved(t) {
-  if (R?.tab !== t.id || t.url === R.url || R.follow || !/^https?:/.test(t.url)) return; const url = shareable(t.url); if (!url) return note('Ezt az oldalt a többiek nem látják.');
-  R.url = url; R.v++; R.by = R.lead = R.id; cast({ t: 'nav', url, v: R.v });
+const roomFilm = () => { send('room', { id: R.tab, a: 'on' }); send('cast', { a: 'film', id: R.tab }); film('hide', !!R.info.priv); };
+const roomCall = id => { const m = R.mates.get(id); if (!m?.name) return; m.link = 'new'; film('call', id, m.name, paint(id), !!m.can); };
+function roomStop() { const r = R; film('end'); send('room', { id: r.tab, a: 'off' }); r.tab = 0; r.trail = []; r.v++; r.by = ''; r.info = {}; roomSay(); note('You no longer share a tab.'); roomDraw(); }
+/** The shared tab went to another page. Pages of the list in the settings, like mail or sign-in, are not shown. */
+function roomInfo(t) {
+  if (!sharing() || R.tab !== t.id) return; const url = shareable(t.url), o = url ? { url, title: (t.title || '').slice(0, 120) } : { priv: true }, was = R.info; if (JSON.stringify(o) === JSON.stringify(was)) return;
+  R.info = o; if (!!was.priv !== !url) { film('hide', !url); note(url ? 'The others see the tab again.' : 'The others cannot see this page.'); } roomSay();
 }
-/** Goes on with another tab as the common one. */
-function roomUse(t) { if (t.kind !== 'web' || !shareable(t.url)) return toast('Ezt a lapot nem lehet közösen nézni'); send('room', { id: R.tab, a: 'off' }); R.tab = t.id; if (t.live) send('room', { id: t.id, a: 'on' }); R.follow = false; roomMoved(t); drawOmni(); }
-function roomLeft(id) { const m = R.mates.get(id); if (!m) return; R.mates.delete(id); toPage({ k: 'gone', id }); note(`${m.name} kilépett`); roomDraw(); }
-const toPage = d => send('room', { id: R.tab, d });
+/** A page opened from the shared tab takes its place; closing it brings the first one back. */
+function roomFollow(t) { if (sharing() && t?.opener === R.tab && shareable(t.url)) { R.trail.push(R.tab); roomShare(t); } }
+function roomGone() { if (!sharing()) return leave(); let b; do b = R.trail.pop(); while (b && !tabOf(b)); b ? roomShare(tabOf(b)) : roomStop(); }
+/** Whether the others may click is asked once for everybody new. */
+function roomAsk() {
+  if (!R) return; const l = sharing() ? [...R.mates.values()].filter(m => m.name && m.can === undefined && !m.asked) : []; if (!l.length) return; if (popped()) return void setTimeout(roomAsk, 2e3);
+  for (const m of l) m.asked = true; const set = on => { for (const m of l) roomCan(m, on); closePops(); };
+  pop(null, [h('h3', null, T`${l.map(m => m.name).join(', ')} is here`), h('p', null, 'May they click, scroll and type in the shared tab too? Whatever they do there happens with your accounts. You can change this any time.'), h('div.btns', null, h('button.btn', { onclick: () => set(false) }, 'Only watch'), h('button.btn.go', { onclick: () => set(true) }, 'Yes, they may'))], { kind: 'can', center: true, width: 380 });
+}
+function roomCan(m, on) { m.can = on; for (const [id, x] of R.mates) if (x === m) film('can', id, on); roomDraw(); }
+/** From the page that films, see ui/cast/cast.js. */
+function roomCast(d) {
+  if (!sharing()) return; const m = R.mates.get(d.id);
+  if (d.t === 'peer') { if (m) m.link = d.s; } else if (d.t === 'sig') cast({ t: 'sig', to: d.id, sdp: d.sdp, v: R.v, by: R.by }); else if (d.t === 'fail') { toast(T`Sharing did not work: ${d.text}`); roomStop(); }
+  else if (d.t === 'ask' && m?.can) { const u = d.k === 'nav' && webUrl(d.url); if (u) { send('load', { id: R.tab, url: u }); note(T`${m.name} opened: ${site(u)}`); } else if (d.k === 'go' && ['back', 'forward', 'reload', 'stop'].includes(d.a)) send('nav', { id: R.tab, a: d.a }); }
+}
+
+// ---- the side that watches
+/** Asks for the picture again until it is there. */
+function roomWait(n, ms) {
+  const r = R; clearTimeout(r.again); r.again = setTimeout(() => {
+    if (R !== r || sharing() || !r.by || r.pc?.connectionState === 'connected') return; if (n > 4) return r.screen.say('Your networks do not let the two browsers reach each other directly. Try another network, for example a phone’s hotspot.', ['Try again', () => { r.screen.say('Connecting…'); roomWait(1, 0); }]);
+    cast({ t: 'want', to: r.by }); roomWait(n + 1, 12e3);
+  }, ms);
+}
+async function roomPicture(sdp) {
+  const r = R; hang(); const pc = r.pc = new RTCPeerConnection(ICE), v = r.screen.video;
+  pc.ontrack = e => { e.receiver.jitterBufferTarget = 0; const el = e.track.kind === 'audio' ? r.sound : v; el.srcObject = new MediaStream([e.track]); el.play().catch(() => {}); };
+  pc.ondatachannel = e => { r.ch = e.channel; e.channel.onmessage = m => roomSeen(r, JSON.parse(m.data)); };
+  pc.onconnectionstatechange = () => { if (R !== r || r.pc !== pc) return; const s = pc.connectionState; if (s === 'connected') { clearTimeout(r.again); r.screen.say(''); } else if (/failed|disconnected/.test(s)) { r.screen.say('Reconnecting…'); roomWait(1, s === 'failed' ? 0 : 6e3); } };
+  await pc.setRemoteDescription({ type: 'offer', sdp }); await pc.setLocalDescription(); await new Promise(f => { const ok = () => pc.iceGatheringState === 'complete' && f(); pc.onicegatheringstatechange = ok; pc.onicecandidate = e => e.candidate?.type === 'srflx' && setTimeout(f, 200); setTimeout(f, 2500); ok(); });
+  if (r.pc === pc) { cast({ t: 'sig', to: r.by, sdp: pc.localDescription.sdp, v: r.v, by: r.by }); roomWait(2, 12e3); }
+}
+function roomSeen(r, d) {
+  if (d.k === 'can') { r.can = d.on; toast(d.on ? 'You can click and type in the shared tab too 🖱️' : 'You are watching: clicking is not allowed'); drawOmni(); }
+  else if (d.k === 'hide') r.screen.say(d.on ? 'This page is private, so it is not shown.' : ''); else if (d.k === 'no') roomNo(); else r.screen.mouse(d);
+}
+const roomNo = () => { if (Date.now() - (R.no || 0) > 4e3) { R.no = Date.now(); toast(T`${R.mates.get(R.by)?.name || ''} has not allowed clicking yet`); } };
+/** Something this user does in the shared tab. */
+const roomDo = d => { if (R?.ch?.readyState !== 'open') return; if (!R.can && /^(nav|go)$/.test(d.k)) return roomNo(); R.ch.send(JSON.stringify(d)); };
+/** The picture of the shared tab, which takes the mouse and the keyboard like the tab itself. */
+function roomScreen() {
+  const NS = 'http://www.w3.org/2000/svg', s = document.createElementNS(NS, 'svg'), a = document.createElementNS(NS, 'path'); s.setAttribute('viewBox', '0 0 22 22'); a.setAttribute('d', 'M2 2l6.5 17 2.7-7.3L18.5 9z'); s.append(a);
+  const video = h('video', { muted: true, playsInline: true }), tag = h('b'), arrow = h('div.mouse', { hidden: true }), msg = h('div.msg', { hidden: true }); arrow.append(s, tag); let last = 0, wait, down = false;
+  const at = e => { const b = box.getBoundingClientRect(), f = v => +Math.min(1, Math.max(0, v)).toFixed(4); return { x: f((e.clientX - b.x) / b.width), y: f((e.clientY - b.y) / b.height), m: e.altKey | e.ctrlKey << 1 | e.metaKey << 2 | e.shiftKey << 3 }; };
+  const move = e => { clearTimeout(wait); const go = () => { last = Date.now(); roomDo({ k: 'cur', ...at(e) }); }, w = last + 25 - Date.now(); w <= 0 ? go() : wait = setTimeout(go, w); };
+  const key = on => e => { const alt = e.getModifierState('AltGraph') || e.ctrlKey && e.altKey; if ((e.ctrlKey || e.metaKey) && !alt && !/^[azy]$|^Arrow|^Backspace$|^Delete$|^Home$|^End$/i.test(e.key) || /^(Dead|F\d+)$/.test(e.key)) return; e.preventDefault(); roomDo({ k: 'key', on, key: e.key, code: e.code, kc: e.keyCode, m: at(e).m & (alt ? 9 : 15) | (alt ? 1 : 0) }); };
+  const box = h('div.film', { tabIndex: 0, 'aria-label': 'Shared tab', onmousemove: move, onmouseleave: () => { clearTimeout(wait); if (!down) roomDo({ k: 'out' }); }, onwheel: e => { e.preventDefault(); const k = e.deltaMode ? 40 : 1; roomDo({ k: 'wheel', ...at(e), dx: e.deltaX * k, dy: e.deltaY * k }); },
+    onmousedown: e => { e.preventDefault(); box.focus(); send('focus', {}); if (e.button) return; down = true; roomDo({ k: 'down', ...at(e), n: e.detail }); addEventListener('mousemove', move); addEventListener('mouseup', u => { down = false; removeEventListener('mousemove', move); roomDo({ k: 'up', ...at(u), n: u.detail }); }, { once: true }); },
+    oncontextmenu: e => e.preventDefault(), onkeydown: key(1), onkeyup: key(0), onpaste: e => roomDo({ k: 'text', text: e.clipboardData.getData('text/plain').slice(0, 5000) }) }, video, arrow);
+  video.onresize = () => { if (video.videoWidth) box.style.setProperty('--r', video.videoWidth / video.videoHeight); }; box.addEventListener('wheel', () => {}, { passive: false });
+  return {
+    video, el: h('div.watch', null, box, msg),
+    say(t, again) { msg.hidden = !t; msg.replaceChildren(...(t ? [again ? '' : h('span.spin'), h('p', null, t), again ? h('button.btn.go', { onclick: again[1] }, again[0]) : ''] : [])); },
+    mouse(d) {
+      arrow.hidden = d.k === 'gone'; if (d.k === 'gone') return; const c = paint(R.by); arrow.style.cssText = `--c:${c};left:${d.x * 100}%;top:${d.y * 100}%`; tag.textContent = R.mates.get(R.by)?.name || '';
+      if (d.k === 'down') { const i = h('i'); arrow.append(i); i.animate([{ transform: 'scale(.2)', opacity: 1 }, { transform: 'scale(1.2)', opacity: 0 }], 600).onfinish = () => i.remove(); }
+    },
+  };
+}
+
+// ---- the room itself
+function roomLeft(id) {
+  const r = R, m = r.mates.get(id); if (!m) return; r.mates.delete(id); if (sharing()) film('drop', id); if (m.name) note(T`${m.name} left`);
+  if (r.by === id) { r.v++; r.by = ''; r.info = {}; hang(); r.screen.say(T`${m.name} no longer shares. Now you can share a tab.`, ['Share my tab', roomPick]); } roomDraw();
+}
+/** Somebody else shares now, or nobody. */
+function roomTurn(v, by) {
+  const r = R; if (sharing()) { film('end'); send('room', { id: r.tab, a: 'off' }); r.tab = 0; r.trail = []; } hang(); r.v = v; r.by = by; r.info = {}; clearTimeout(r.again);
+  if (by) { const n = r.mates.get(by)?.name; if (n) note(T`${n} shares a tab`); roomWatch(); r.screen.say('Connecting…'); roomWait(1, 9e3); } else r.screen.say('Nobody shares a tab right now.', ['Share my tab', roomPick]); roomDraw();
+}
 async function roomHeard(r, b) {
-  const m = await unseal(r.key, b); if (!m || R !== r || m.from === r.id || typeof m.from !== 'string' || m.from.length !== 16) return;
-  let p = r.mates.get(m.from); if (!p) { if (m.t === 'bye' || r.mates.size > 40) return; r.mates.set(m.from, p = { win: { max: 0, got: new Set() }, name: '' }); }
-  if (!fresh(p.win, m.n)) return; p.at = Date.now();
-  if (m.name) { const was = p.name; Object.assign(p, who(m)); if (!was) note(`${p.name} belépett`); if (was !== p.name) roomDraw(); }
-  const say = () => cast({ t: 'here', ...card(), v: r.v, by: r.by, url: r.url }), tag = { id: m.from, name: p.name || '…', color: p.color || '#7c9cff' };
-  if (m.t === 'hi') say(); else if (m.t === 'bye') roomLeft(m.from);
-  else if (m.t === 'nav' || m.t === 'here') {
-    const by = m.t === 'nav' ? m.from : text(m.by, 16), url = webUrl(m.url); if (!Number.isSafeInteger(m.v) || !url || m.v < r.v || m.v === r.v && by <= r.by) return;
-    r.v = m.v; r.by = r.lead = by; if (url !== r.url) { drive(url); note(`${p.name || 'Valaki'} megnyitotta: ${site(url)}`); }
-  } else if (m.t === 'say') { const x = text(m.text, 1000); if (x) { say_(p, x); if (tabOf(S.side)?.kind !== 'room') toast(`${p.name}: ${x.slice(0, 90)}`); } }
-  else if (m.t === 'page' && m.d && typeof m.d === 'object') {
-    if (m.d.k === 'vid') { if (m.d.tick && r.lead !== m.from) return; r.lead = m.from; } if (m.d.k === 'scr' && !r.scroll) return;
-    if (['cur', 'clk', 'scr', 'vid'].includes(m.d.k)) toPage({ ...m.d, ...tag });
-  }
+  const m = await unseal(r.key, b); if (!m || R !== r || m.from === r.id || typeof m.from !== 'string' || !/^[0-9a-f]{16}$/.test(m.from)) return;
+  let p = r.mates.get(m.from); if (!p) { if (m.t === 'bye' || r.mates.size > 12) return; r.mates.set(m.from, p = { win: { max: 0, got: new Set() }, name: '' }); }
+  if (!fresh(p.win, m.n)) return; p.at = Date.now(); if (m.t === 'bye') return roomLeft(m.from);
+  if (m.name) { const was = p.name; Object.assign(p, who(m)); if (!was) { note(T`${p.name} joined`); roomAsk(); } if (was !== p.name) roomDraw(); }
+  const by = text(m.by, 16); if (Number.isSafeInteger(m.v) && (m.v > r.v || m.v === r.v && by > r.by)) by === r.by ? r.v = m.v : roomTurn(m.v, by); // only another tab of the same person: the picture goes on
+  if (m.t === 'here' && m.from === r.by && m.info) { r.info = { url: webUrl(m.info.url), title: text(m.info.title, 120), priv: !!m.info.priv }; const t = tabOf(r.tab); if (t) drawTab(t); drawOmni(); }
+  if (m.t === 'hi') { roomSay(); if (sharing() && !/^(new|connecting|connected)$/.test(p.link)) roomCall(m.from); } // it is said again whenever a relay comes back
+  else if (m.t === 'want' && m.to === r.id && sharing()) roomCall(m.from);
+  else if (m.t === 'sig' && m.to === r.id && typeof m.sdp === 'string') { if (sharing()) film('answer', m.from, m.sdp); else if (m.from === r.by) roomPicture(m.sdp); }
+  else if (m.t === 'say') { const x = text(m.text, 1000); if (x) { say_(p, x); if (tabOf(S.side)?.kind !== 'room') toast(`${p.name}: ${x.slice(0, 90)}`); } }
 }
-/** From the script in the common page. */
-function roomPage(id, d) {
-  if (R?.tab !== id) return; if (d.k === 'act') return acted(id); if (d.k === 'up' || !shareable(tabOf(id).url) || !R.mates.size) return;
-  if (d.k === 'vid') { if (d.tick && R.lead !== R.id) return; if (!d.tick) R.lead = R.id; } cast({ t: 'page', d });
+const say_ = (p, x) => { R.log.append(h('p', null, h('b', { style: `color:${p.color}` }, `${p.emoji} ${p.name} `), h('span', { textContent: x }))); R.log.scrollTop = 1e6; };
+const inviteText = () => T`Let’s browse together in Prizma! 🍿\nRoom code (paste it into the address bar): ${R.code}\nGet Prizma: ${`https://github.com/${REPO}/releases/latest`}`;
+/** Shares the tab in front, or offers the ones that can be shared. */
+function roomPick(e) {
+  const t = cur(); if (t.kind === 'web') return roomShare(t); const l = S.tabs.filter(t => t.kind === 'web' && shareable(t.url)); if (!l.length) return toast('Open a page first, then share it');
+  pop(e?.currentTarget, [h('h3', null, 'Which tab should they see?'), ...l.map(t => h('button.row', { onclick: () => { closePops(); activate(t.id); roomShare(t); } }, face(t), h('span', null, name(t))))]);
 }
-const say_ = (p, x) => { R.log.append(h('p', null, h('b', { style: `color:${p.color}` }, `${p.emoji} ${p.name} `), x)); R.log.scrollTop = 1e6; };
-const inviteText = () => `Böngésszünk együtt a Prizmában! 🍿\nSzobakód (a címsorba kell beilleszteni): ${R.code}\nPrizma letöltése: https://github.com/${REPO}/releases/latest`;
-function roomDraw() { R.who.replaceChildren(...[{ ...who(card()), name: F.name + ' (te)' }, ...R.mates.values()].filter(m => m.name).map(m => h('span.mate', null, avatarOf(m), m.name))); drawOmni(); }
+function roomDraw() {
+  const r = R, one = (m, id) => h('div.mate', null, h('i', { style: `background:${paint(id)}` }), avatarOf(m), h('span', null, id === r.id ? T`${F.name} (you)` : m.name, r.by === id ? h('small', null, 'shares the tab') : null), sharing() && id !== r.id ? h('label', null, 'May click', h('button.sw', { role: 'switch', 'aria-checked': !!m.can, 'aria-label': 'May click', onclick: () => roomCan(m, !m.can) })) : null);
+  r.who.replaceChildren(one(who(card()), r.id), ...[...r.mates].filter(([, m]) => m.name).map(([id, m]) => one(m, id))); roomButton(); S.tabs.forEach(drawTab); drawOmni();
+}
+const roomButton = () => R?.pick.replaceChildren(tr(sharing() && S.active === R.tab ? 'Stop sharing' : 'Share this tab'));
 function roomView() {
-  const i = field('Üzenet…', x => { say_(who(card()), x); cast({ t: 'say', text: x }); i.value = ''; }); i.maxLength = 1000; const near = () => [...links.values()].filter(L => L.f.ok && isOn(L));
+  const i = field('Message…', x => { say_(who(card()), x); cast({ t: 'say', text: x }); i.value = ''; }); i.maxLength = 1000; const near = () => [...links.values()].filter(L => L.f.ok && isOn(L));
   setTimeout(roomDraw);
-  return h('div.room', null, h('h3', null, 'Közös böngészés'), R.who,
-    h('div.btns', null, h('button.btn.go', { onclick: () => copy(inviteText(), 'Meghívó a vágólapon, küldd el bárkinek!') }, 'Meghívó másolása'), h('button.btn', { onclick: e => near().length ? pop(e.currentTarget, near().map(L => h('button.row', { onclick: () => { closePops(); invite(L); } }, avatarOf(L.f), h('span', null, L.f.name)))) : toast('Most egyik barátod sincs itt') }, 'Barát hívása'), h('button.btn', { title: 'A többiek is erre a lapra ugranak', onclick: () => roomUse(cur()) }, 'A mostani lapot nézzük')),
-    h('label.row', null, h('span', null, 'Együtt görgetünk'), h('button.sw', { role: 'switch', 'aria-checked': true, 'aria-label': 'Együtt görgetünk', onclick: e => { R.scroll = !R.scroll; e.target.setAttribute('aria-checked', R.scroll); } })),
-    h('p.dim', null, 'Csak ezt az egy lapot látják. Mindenki a saját fiókjával nézi, a jelszavaid és a beírt szövegeid nem mennek át.'), R.log, i, h('button.btn', { onclick: leave }, 'Kilépek'));
+  return h('div.room', null, h('h3', null, 'Browsing together'), R.who,
+    h('div.btns', null, h('button.btn.go', { onclick: () => copy(inviteText(), 'The invitation is on the clipboard, send it to anyone!') }, 'Copy invitation'), h('button.btn', { onclick: e => near().length ? pop(e.currentTarget, near().map(L => h('button.row', { onclick: () => { closePops(); invite(L); } }, avatarOf(L.f), h('span', null, L.f.name)))) : toast('None of your friends is here right now') }, 'Call a friend'), R.pick = h('button.btn', { title: 'From now on everybody sees the tab you have in front', onclick: e => sharing() && S.active === R.tab ? roomStop() : roomPick(e) })),
+    h('p.dim', null, 'Everybody sees the shared tab live, exactly as it is on the screen of whoever shares it. Other tabs stay private.'), R.log, i, h('button.btn', { onclick: leave }, 'Leave'));
 }

@@ -96,10 +96,18 @@ mod os {
         x!(0, b"XSetInputFocus", (D, Handle, i32, u64), dpy(), win, 2, 0); // 2 = RevertToParent
         x!(0, b"XFlush", (D), dpy());
     }
-    pub fn has_focus(win: Handle) -> bool {
+    fn focused() -> Handle {
         let (mut now, mut revert): (Handle, i32) = (0, 0);
         x!(0, b"XGetInputFocus", (D, *mut Handle, *mut i32), dpy(), &mut now, &mut revert);
-        now == win
+        now
+    }
+    pub fn has_focus(win: Handle) -> bool {
+        focused() == win
+    }
+    /// Whether the keyboard is at a window that is none of these; 0 and 1 mean nobody has it.
+    pub fn focus_elsewhere(ours: &[Handle]) -> bool {
+        let now = focused();
+        now > 1 && !ours.contains(&now)
     }
     /// The tab window under the pointer, if any.
     pub fn under_pointer(top: Handle) -> Handle {
@@ -218,6 +226,10 @@ mod os {
     pub fn focus(win: Handle) {
         unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(win.0.cast()) };
     }
+    /// Windows tells about the activation while it happens, so there is nothing to doubt.
+    pub fn focus_elsewhere(_: &[Handle]) -> bool {
+        false
+    }
     pub fn has_focus(win: Handle) -> bool {
         unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetFocus() == win.0.cast() }
     }
@@ -228,7 +240,7 @@ mod os {
         unsafe { DestroyWindow(win as _) };
     }
 }
-pub use os::{focus, has_focus, hide, init, place};
+pub use os::{focus, focus_elsewhere, has_focus, hide, init, place};
 
 /// Ends the process at once, without the clean-up that may be what hangs.
 pub fn exit() {

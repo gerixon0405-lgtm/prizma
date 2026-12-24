@@ -8,10 +8,14 @@ function h(sel, props, ...kids) {
   for (const m of rest.match(/[.#][\w-]+/g) || []) m[0] === '#' ? e.id = m.slice(1) : e.classList.add(m.slice(1));
   for (const [k, v] of Object.entries(props || {})) {
     if (v == null) continue;
-    if (k === 'style') e.style.cssText = v; else if (k in e && k !== 'list') e[k] = v; else e.setAttribute(k, v);
+    if (k === 'style') e.style.cssText = v; else if (/^(title|placeholder|aria-label)$/.test(k)) e.setAttribute(k, tr(v)); else if (k in e && k !== 'list') e[k] = v; else e.setAttribute(k, v);
   }
-  e.append(...kids.flat().filter(k => k != null && k !== false)); return e;
+  e.append(...kids.flat().filter(k => k != null && k !== false).map(k => typeof k === 'string' ? tr(k) : k)); return e;
 }
+/** The interface in the user's language: English text → theirs. `h` looks up every text, title and placeholder by itself. */
+let DICT = {}; const tr = s => DICT[s] ?? s;
+/** T`Hello ${name}`: looked up as "Hello {0}", so a translation can put its parts in another order. */
+const T = (parts, ...v) => tr(parts.reduce((a, p, i) => `${a}{${i - 1}}${p}`)).replace(/\{(\d)\}/g, (_, i) => v[i]);
 const debounce = (f, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(f, ms, ...a); }; };
 const ICONS = {
   back: 'M15 5l-7 7 7 7', fwd: 'M9 5l7 7-7 7', reload: 'M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7', stop: 'M6 6l12 12M18 6L6 18', home: 'M4 11l8-7 8 7v9h-5v-6H9v6H4z',
@@ -186,13 +190,13 @@ const thaw = () => { if (!popped() && !held) for (const p of $$('.pane')) p.styl
 function drawTab(t) {
   const el = t.el ||= h('div.tab.new', { role: 'tab', onpointerdown: e => { if (e.button === 1) { e.preventDefault(); closeTab(t.id); } else if (e.button === 0 && !e.target.closest('.x')) activate(t.id); }, oncontextmenu: e => { e.preventDefault(); tabMenu(t, e); }, onanimationend: () => t.el.classList.remove('new') });
   el.title = t.title || t.url || ''; el.setAttribute('aria-selected', t.id === S.active);
-  const key = [t.loading, t.kind, t.icon, t.url, name(t), t.muted, S.set.theme].join('\n'), same = el.key === key; el.key = key;
+  const shared = sharing() && R.tab === t.id, key = [t.loading, t.kind, t.icon, t.url, name(t), t.muted, S.set.theme, shared].join('\n'), same = el.key === key; el.key = key;
   if (!same) el.replaceChildren( // a new icon element is empty for a frame
-    t.loading ? h('span.spin') : t.kind === 'web' ? face(t) : icon({ settings: 'gear', room: 'friends' }[t.kind] || 'home'), h('b', null, name(t)), t.muted ? icon('mute') : '', h('button.x', { title: 'Bezárás', onclick: () => closeTab(t.id) }, icon('stop')));
+    t.loading ? h('span.spin') : t.kind === 'web' ? face(t) : icon({ settings: 'gear', room: 'friends', watch: 'friends' }[t.kind] || 'home'), h('b', null, name(t)), shared ? icon('friends') : '', t.muted ? icon('mute') : '', h('button.x', { title: 'Bezárás', onclick: () => closeTab(t.id) }, icon('stop')));
   el.classList.toggle('on', t.id === S.active); el.classList.toggle('side', t.id === S.side); el.classList.toggle('pin', !!t.pin); el.classList.toggle('asleep', t.kind === 'web' && !t.live);
   return el;
 }
-const name = t => t.kind === 'settings' ? 'Beállítások' : t.kind === 'start' ? 'Új lap' : t.kind === 'room' ? 'Közös szoba' : t.title || site(t.url) || t.url;
+const name = t => t.kind === 'settings' ? 'Beállítások' : t.kind === 'start' ? 'Új lap' : t.kind === 'room' ? tr('Room') : t.kind === 'watch' ? R?.info.title || tr('Shared tab') : t.title || site(t.url) || t.url;
 function drawTabs() {
   const box = $('#tabs'); S.tabs.sort((a, b) => !!b.pin - !!a.pin);
   S.tabs.forEach(drawTab); const want = S.tabs.map(t => t.el), have = $$('.tab:not(.bye)', box);
@@ -244,22 +248,22 @@ function drawPanes() {
   for (const [q, id] of [['#main', S.active], ['#side', S.side]]) {
     const p = $(q), t = tabOf(id); p.hidden = !t; if (!t) { p.replaceChildren(); continue; }
     const key = t.kind + t.id + !!t.live; if (p.dataset.key === key) continue; p.dataset.key = key; p.style.backgroundImage = '';
-    p.replaceChildren(t.kind === 'start' ? startPage() : t.kind === 'settings' ? settingsPage() : t.kind === 'room' ? R?.view || '' : t.live ? '' : h('div.wait', null, h('span.spin')));
+    p.replaceChildren(t.kind === 'start' ? startPage() : t.kind === 'settings' ? settingsPage() : t.kind === 'room' ? R?.view || '' : t.kind === 'watch' ? R?.screen.el || '' : t.live ? '' : h('div.wait', null, h('span.spin')));
   }
-  $('#split').hidden = !tabOf(S.side); relens(); layout();
+  $('#split').hidden = !tabOf(S.side); relens(); layout(); if (R?.screen.video.srcObject) R.screen.video.play().catch(() => {}); // it stops when its place in the page changes
 }
 const refreshStart = () => { for (const p of $$('.pane')) if ($('.start', p)) p.dataset.key = ''; drawPanes(); };
 function closeTab(id) { const t = tabOf(id); if (!t) return; if (t.live) send('close', { id }); else if (!t.waking) gone(id); }
 function gone(id) {
   const i = S.tabs.findIndex(t => t.id === id); if (i < 0) return; const [t] = S.tabs.splice(i, 1);
   if (t.kind === 'web') { S.closed.push({ url: t.url, title: t.title, icon: t.icon, at: i }); S.closed.splice(0, S.closed.length - 25); }
-  if (S.side === id) S.side = 0; if (R?.tab === id) leave();
+  if (S.side === id) S.side = 0; if (R?.tab === id) roomGone();
   if (S.active === id) { const free = S.tabs.filter(x => x.id !== S.side), n = tabOf(t.opener) || S.tabs[i] || S.tabs[i - 1]; const pick = n && n.id !== S.side ? n : free[0]; if (pick) activate(pick.id); else newTab(); }
   drawTabs(); drawPanes();
 }
 const reopen = () => { const c = S.closed.pop(); if (c) newTab(c.url, c); };
 const step = d => { const l = S.tabs.filter(t => t.id !== S.side), i = l.findIndex(t => t.id === S.active); activate(l[(i + d + l.length) % l.length].id); };
-const nav = a => { const t = cur(); acted(t?.id); if (t?.live) send('nav', { id: t.id, a }); };
+const nav = a => { const t = cur(); if (t?.kind === 'watch') return roomDo({ k: 'go', a }); if (t?.live) send('nav', { id: t.id, a }); };
 const home = () => { const t = cur(); if (t.kind === 'start') return; t.live ? newTab() : (t.kind = 'start', activate(t.id)); };
 function edit() { const t = cur(); if (!t?.live || !/^(https?|file):/.test(t.url)) return toast('Nyiss meg egy weboldalt, és azt át tudod szabni ✨'); send('edit', { id: t.id }); send('focus', { id: t.id }); }
 
@@ -320,14 +324,14 @@ function toolbar() {
 }
 const avatar = p => h('span.ava', { style: `--c:${S.incognito ? '#443a66' : p?.color || 'var(--accent)'}` }, S.incognito ? '🕶️' : p?.emoji || '💎');
 function drawOmni() {
-  const t = cur(); if (!t) return; const web = t.kind === 'web';
+  let t = cur(); if (!t) return; if (t.kind === 'watch') t = { ...t, url: R?.info.url || '', back: R?.can, fwd: R?.can }; const web = t.kind === 'web' || !!t.url;
   if (document.activeElement !== omni || !omni.dataset.typed) omni.value = web ? pretty(t.url) : '';
   $('.sec', omniBox).replaceChildren(icon(!web ? 'search' : t.url.startsWith('http:') && !/^(localhost|127\.)/.test(site(t.url)) ? 'warn' : 'lock')); $('.sec', omniBox).classList.toggle('bad', web && t.url.startsWith('http:'));
   $('.sec', omniBox).title = web && t.url.startsWith('http:') ? 'Nem titkosított kapcsolat' : ''; omniBox.classList.toggle('busy', !!t.loading);
   const B = q => $(`[data-b=${q}]`); if (B('back')) B('back').disabled = !t.back; if (B('fwd')) B('fwd').disabled = !t.fwd; B('reload')?.replaceChildren(icon(t.loading ? 'stop' : 'reload')); B('edit')?.classList.toggle('lit', !!t.editing); B('star')?.classList.toggle('lit', web && S.favs.some(f => f.url === t.url)); B('split')?.classList.toggle('lit', !!S.side);
   const amo = web && t.url.match(/^https:\/\/addons\.mozilla\.org\/(?:[\w-]+\/)?(?:firefox|android)\/addon\/([^/?#]+)/);
-  $('#site').replaceChildren(...(amo ? [h('button.chip', { onclick: () => { toast('Letöltöm és átalakítom a kiegészítőt…'); send('extGet', { id: t.id, url: `https://addons.mozilla.org/firefox/downloads/latest/${amo[1]}/latest.xpi` }); } }, '+ Telepítés a Prizmába')] : S.incognito ? [h('span.chip', null, 'Privát')] : R?.tab === t.id ? [h('button.chip', { title: 'Közös szoba', onclick: roomShow }, `${R.mates.size + 1} fő`)] : []));
-  activity();
+  $('#site').replaceChildren(...(amo ? [h('button.chip', { onclick: () => { toast('Letöltöm és átalakítom a kiegészítőt…'); send('extGet', { id: t.id, url: `https://addons.mozilla.org/firefox/downloads/latest/${amo[1]}/latest.xpi` }); } }, '+ Telepítés a Prizmába')] : S.incognito ? [h('span.chip', null, 'Privát')] : R?.tab === t.id ? [h('button.chip', { title: 'Room', onclick: roomShow }, T`${R.mates.size + 1} here`)] : []));
+  activity(); roomButton();
 }
 const pretty = u => { try { return decodeURI(u).replace(/^https:\/\/(www\.)?/, '').replace(/^([^/]+)\/$/, '$1'); } catch { return u; } };
 function focusOmni() { send('focus', {}); setTimeout(() => { omni.focus(); omni.select(); }, 0); }
@@ -337,7 +341,7 @@ function toUrl(q) {
   if (/^[^\s/?#@]+\.[a-z\u00a1-\uffff]{2,}(:\d+)?([/?#]\S*)?$/i.test(q)) return 'https://' + q;
   const e = S.set.engine === 'own' && S.set.engineUrl.includes('%s') ? S.set.engineUrl : (ENGINES[S.set.engine]?.[1] || ENGINES.google[1]); return e.replace('%s', encodeURIComponent(q));
 }
-function go(q, newOne) { const url = toUrl(q), t = cur(); closePops(); if (byCode(q)) return drawOmni(); acted(t.id); delete omni.dataset.typed; if (newOne) return newTab(url); if (t.live) { send('load', { id: t.id, url }); send('focus', { id: t.id }); } else { Object.assign(t, { kind: 'web', url, title: '' }); omni.blur(); activate(t.id); } }
+function go(q, newOne) { const url = toUrl(q), t = cur(); closePops(); if (byCode(q)) return drawOmni(); delete omni.dataset.typed; if (newOne) return newTab(url); if (t.kind === 'watch') { omni.blur(); return roomDo({ k: 'nav', url }); } if (t.live) { send('load', { id: t.id, url }); send('focus', { id: t.id }); } else { Object.assign(t, { kind: 'web', url, title: '' }); omni.blur(); activate(t.id); } }
 function suggest(q) {
   const w = q.toLowerCase().split(/\s+/).filter(Boolean), seen = new Set(), hit = o => w.every(x => (o.url + ' ' + (o.title || '')).toLowerCase().includes(x));
   const score = o => (site(o.url).startsWith(w[0]) ? 50 : 0) + Math.min(30, (o.n || 1) * 2) + (o.fav ? 25 : 0) + (o.tab ? 12 : 0);
@@ -561,12 +565,12 @@ const ON = {
     if (o.url !== undefined && o.url !== t.url) { t.icon = ''; } Object.assign(t, o); if (o.icon === null) t.icon = '';
     if ((o.title || o.icon) && S.set.remember && !S.incognito && /^https?:/.test(t.url)) { let e = S.hist.find(x => x.url === t.url); if (!e) { S.hist.unshift(e = { url: t.url, n: 0 }); S.hist.length = Math.min(S.hist.length, 3000); } if (o.title) { e.n++; e.title = o.title; } if (t.icon) e.icon = t.icon; saveHist(); }
     if (o.icon) { const f = S.favs.find(f => site(f.url) === site(t.url)); if (f && f.icon !== o.icon) { f.icon = o.icon; saveFavs(); } }
-    drawTab(t); if (id === S.active) { drawOmni(); if (o.title) send('title', { text: name(t) + ' – Prizma' }); } if (o.url !== undefined) roomMoved(t); saveSession();
+    drawTab(t); if (id === S.active) { drawOmni(); if (o.title) send('title', { text: name(t) + ' – Prizma' }); } roomInfo(t); saveSession();
   },
-  created(m) { const t = tabOf(m.id); if (!t) return send('close', m); t.live = true; t.waking = false; if (R?.tab === m.id) send('room', { id: m.id, a: 'on' }); drawTab(t); drawPanes(); if (m.id === S.active && document.activeElement !== omni) send('focus', { id: m.id }); },
+  created(m) { const t = tabOf(m.id); if (!t) return send('close', m); t.live = true; t.waking = false; if (sharing() && R.tab === m.id) roomFilm(); drawTab(t); drawPanes(); if (m.id === S.active && document.activeElement !== omni) send('focus', { id: m.id }); },
   closed(m) { gone(m.id); },
-  popup(m) { const i = S.tabs.findIndex(t => t.id === m.opener); S.tabs.splice(i + 1, 0, { id: m.id, url: m.url, title: '', kind: 'web', live: true, loading: true, opener: m.opener }); m.bg ? drawTabs() : activate(m.id); },
-  open(m) { newTab(toUrl(m.url), m); },
+  popup(m) { const i = S.tabs.findIndex(t => t.id === m.opener); S.tabs.splice(i + 1, 0, { id: m.id, url: m.url, title: '', kind: 'web', live: true, loading: true, opener: m.opener }); if (m.bg) return drawTabs(); activate(m.id); roomFollow(tabOf(m.id)); },
+  open(m) { const t = newTab(toUrl(m.url), m); if (!m.bg && !m.side) roomFollow(t); },
   focus() { if (POP.kind !== 'xpi') closePops(); omni.blur(); document.activeElement?.blur?.(); },
   async shot(m) {
     const my = still, i = new Image(); if (!my?.left.has(m.id)) return;
@@ -576,7 +580,7 @@ const ON = {
   key(m) { if (m.k === 'escape') return closePops(); if (m.k === 'f5') return nav('reload'); if (/^ctrl\+\d$/.test(m.k)) { const n = +m.k[5], l = S.tabs; const t = n === 9 ? l.at(-1) : l[n - 1]; return t && activate(t.id); } const a = Object.keys(ACT).find(a => (S.set.keys[a] ?? ACT[a][1]) === m.k); if (a) ACT[a][2](); },
   do(m) { ({ tab: ACT.newtab, window: ACT.win, incognito: ACT.incog })[m.a][2](); },
   fullscreen(m) { document.body.classList.toggle('full', m.on); layout(); },
-  bounds(m) { document.body.classList.toggle('full', m.full && (document.body.classList.contains('full') || cur()?.kind === 'web')); $('#winctl button:nth-child(2)')?.replaceChildren(icon(m.max ? 'rest' : 'max')); layout(); },
+  bounds(m) { document.body.classList.toggle('full', m.full && (document.body.classList.contains('full') || /^(web|watch)$/.test(cur()?.kind))); $('#winctl button:nth-child(2)')?.replaceChildren(icon(m.max ? 'rest' : 'max')); layout(); },
   profiles(m) { S.profiles = m.list; toolbar(); redrawSettings(); },
   exts(m) { S.exts = Array.isArray(m.list) ? m.list : []; refill('ext', extKids); },
   xpi(m) { xpiAsk(m.ext); },
@@ -592,7 +596,7 @@ const ON = {
     if (m.ready) { UP.ready = true; return updateShow(); } UP.pct = Math.max(0, m.pct); const i = POP.kind === 'updating' && $('.pop .bar i'); if (i) i.style.width = UP.pct + '%';
   },
   friends(m) { friendsStart(m.data, true); },
-  room(m) { roomPage(m.id, m.d); },
+  cast(m) { roomCast(m.d); },
   page(m) { const t = tabOf(m.id); if (!t || m.msg === 'save') return; t.editing = m.msg === 'opened'; drawOmni(); },
 };
 window.P = { on(m) { ON[m.t]?.(m); } };
