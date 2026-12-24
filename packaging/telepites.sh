@@ -16,6 +16,8 @@ rm -rf "$APP.regi"; if [ -d "$APP" ]; then mv "$APP" "$APP.regi"; fi
 mv "$APP.uj" "$APP" || { mv "$APP.regi" "$APP"; exit 1; }
 rm -rf "$APP.regi"
 ln -sf "$APP/prizma" "$HOME/.local/bin/prizma"; cp "$APP/prizma.png" "$ICON"
+# xdg-settings does not understand quotes, so only a path that cannot do without gets them
+case "$APP" in *[!A-Za-z0-9/._-]*) RUN="\"$APP/prizma\"" ;; *) RUN="$APP/prizma" ;; esac
 cat > "$DATA/applications/prizma.desktop" <<D
 [Desktop Entry]
 Type=Application
@@ -25,11 +27,11 @@ GenericName[hu]=Webböngésző
 GenericName[de]=Webbrowser
 GenericName[es]=Navegador web
 GenericName[fr]=Navigateur web
-Exec="$APP/prizma" %U
+Exec=$RUN %U
 Icon=$APP/prizma.png
 StartupWMClass=prizma
 Categories=Network;WebBrowser;
-MimeType=text/html;x-scheme-handler/http;x-scheme-handler/https;
+MimeType=text/html;application/xhtml+xml;application/pdf;image/svg+xml;image/webp;image/avif;image/png;image/jpeg;image/gif;text/xml;application/xml;application/json;multipart/related;x-scheme-handler/http;x-scheme-handler/https;
 Actions=privat;
 
 [Desktop Action privat]
@@ -38,7 +40,7 @@ Name[hu]=Privát ablak
 Name[de]=Privates Fenster
 Name[es]=Ventana privada
 Name[fr]=Fenêtre privée
-Exec="$APP/prizma" --prizma-incognito
+Exec=$RUN --prizma-incognito
 D
 update-desktop-database "$DATA/applications" 2>/dev/null || true
 if [ "${2:-}" = --restart ]; then exec "$APP/prizma"; fi

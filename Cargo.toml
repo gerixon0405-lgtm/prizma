@@ -1,6 +1,6 @@
 [package]
 name = "prizma"
-version = "1.4.0"
+version = "1.5.0"
 edition = "2024"
 description = "A liquid glass web browser on Chromium's engine"
 
@@ -9,6 +9,7 @@ description = "A liquid glass web browser on Chromium's engine"
 crate-type = ["rlib", "cdylib"]
 
 [dependencies]
+base64 = "0.23"
 cef = { version = "158.1.1", default-features = false, features = ["sandbox"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"
@@ -18,7 +19,7 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 libloading = "0.8"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_System_Com", "Win32_System_Threading", "Win32_Globalization"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_System_Com", "Win32_System_Threading", "Win32_System_Registry", "Win32_Globalization"] }
 
 [profile.release]
 lto = "thin"

@@ -20,6 +20,8 @@ const raw = s => document.createTextNode(s);
 const T = (parts, ...v) => tr(parts.reduce((a, p, i) => `${a}{${i - 1}}${p}`)).replace(/\{(\d)\}/g, (_, i) => v[i]);
 const debounce = (f, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(f, ms, ...a); }; };
 const ICONS = {
+  chat: 'M4 5h16v11H11l-5 4v-4H4z', share: 'M12 15V4M8 8l4-4 4 4M5 13v7h14v-7', send: 'M4 12l16-7-5 15-4-6z', pic: 'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15 9h.01', phone: 'M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a1 1 0 0 1-1 1A15 15 0 0 1 4 5a1 1 0 0 1 1-1z',
+  cam: 'M3 7h12v10H3zM15 11l6-3v8l-6-3', mic: 'M12 4a2.5 2.5 0 0 1 2.5 2.5v5a2.5 2.5 0 0 1-5 0v-5A2.5 2.5 0 0 1 12 4zM6 11a6 6 0 0 0 12 0M12 17v3',
   back: 'M15 5l-7 7 7 7', fwd: 'M9 5l7 7-7 7', reload: 'M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7', stop: 'M6 6l12 12M18 6L6 18', home: 'M4 11l8-7 8 7v9h-5v-6H9v6H4z',
   star: 'M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9L3.5 9.7l5.9-.8z', edit: 'M4 20l10.5-10.5M13 8l3 3M17 3v4M15 5h4M20 12v3M18.5 13.5h3M7 4v3M5.5 5.5h3',
   split: 'M4 5h16v14H4zM13 5v14', ext: 'M10 5a2 2 0 1 1 4 0v1h4v4h1a2 2 0 1 1 0 4h-1v5h-5v-1a2 2 0 1 0-4 0v1H5v-5h1a2 2 0 1 0 0-4H5V6h5z', dl: 'M12 4v11M7 11l5 5 5-5M5 20h14',
@@ -28,7 +30,7 @@ const ICONS = {
   win: 'M4 6h16v13H4zM4 10h16', min: 'M5 12h14', max: 'M6 6h12v12H6z', rest: 'M5 9h10v10H5zM9 9V5h10v10h-4', pin: 'M9 4h6l-1 6 3 3H7l3-3zM12 13v7', mute: 'M4 10v4h4l5 4V6L8 10zM17 10l4 4M21 10l-4 4', copy: 'M8 8h11v11H8zM5 15V5h10',
   hist: 'M4 12a8 8 0 1 0 2.5-5.8M4 4v4h4M12 8v4l3 2', eye: 'M3 12c4-7 14-7 18 0-4 7-14 7-18 0zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6', find: 'M4 6h9M4 11h6M4 16h5M15 11a4 4 0 1 0 0 8 4 4 0 0 0 0-8M18 18l3 3', print: 'M7 9V4h10v5M7 17H4V9h16v8h-3M7 14h10v6H7z',
   friends: 'M9 5a3.3 3.3 0 1 0 0 6.600A3.3 3.3 0 0 0 9 5M3 19c.8-5.500 11.200-5.500 12 0M15.500 5.300a3 3 0 0 1 .5 5.900M17.500 14c2 .600 3.200 2.300 3.500 5',
-  code: 'M9 7l-5 5 5 5M15 7l5 5-5 5', full: 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5', brush: 'M4 20c4 0 6-1 6-4M10 16L20 4l-3-1L8 13z', key: 'M4 7h16v10H4zM8 11h.01M12 11h.01M16 11h.01M8 14h8', user: 'M12 5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7M5 20c1-5 13-5 14 0', anim: 'M3 12c3-9 5-9 7 0s4 9 7 0M17 12h4',
+  file: 'M6 3h8l4 4v14H6zM14 3v4h4', code: 'M9 7l-5 5 5 5M15 7l5 5-5 5', full: 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5', brush: 'M4 20c4 0 6-1 6-4M10 16L20 4l-3-1L8 13z', key: 'M4 7h16v10H4zM8 11h.01M12 11h.01M16 11h.01M8 14h8', user: 'M12 5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7M5 20c1-5 13-5 14 0', anim: 'M3 12c3-9 5-9 7 0s4 9 7 0M17 12h4',
 };
 function icon(n) {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS(s.namespaceURI, 'path');
@@ -50,10 +52,11 @@ function face(o) {
 
 // ---------------------------------------------------------------- state
 const S = { tabs: [], active: 0, side: 0, set: {}, favs: [], hist: [], profiles: [], profile: '', lang: 'en', closed: [], dls: new Map(), exts: null, incognito: false, windows: false, version: '' };
-const tabOf = id => S.tabs.find(t => t.id === id), cur = () => tabOf(S.active);
+const hub = new Map(); // the chat websites that live in the page of messages, see chat.js: app → tab
+const tabOf = id => S.tabs.find(t => t.id === id) || [...hub.values()].find(t => t.id === id), cur = () => tabOf(S.active);
 let seq = 0; const newId = () => Date.now() * 100 + (seq++ % 100);
 const store = (key, value) => send('save', { key, value });
-const saveSession = debounce(() => { if (S.first) store('session', { tabs: S.tabs.filter(t => t.kind === 'web').map(({ id, url, title, icon, pin }) => ({ url, title, icon, pin, on: id === S.active })) }); }, 800);
+const saveSession = debounce(() => { if (S.first) store('session', { tabs: S.tabs.filter(t => t.kind === 'web' && !t.app?.startsWith('ext:')).map(({ id, url, title, icon, pin }) => ({ url, title, icon, pin, on: id === S.active })) }); }, 800);
 const saveHist = debounce(() => store('history', S.hist), 3000);
 const saveFavs = () => { store('favs', S.favs); rail(); refreshStart(); };
 
@@ -64,16 +67,16 @@ const ACT = {
   next: ['Next tab', 'ctrl+tab', () => step(1)], prev: ['Previous tab', 'ctrl+shift+tab', () => step(-1)], omni: ['Address bar', 'ctrl+l', () => focusOmni()],
   reload: ['Reload', 'ctrl+r', () => nav('reload')], hard: ['Reload without cache', 'ctrl+shift+r', () => nav('hard')], back: ['Back', 'alt+left', () => nav('back')], fwd: ['Forward', 'alt+right', () => nav('forward')],
   edit: ['Edit mode', 'ctrl+e', () => edit()], split: ['Put page on the side', 'ctrl+shift+e', () => toggleSide()], win: ['New window', 'ctrl+n', () => send('win', { a: 'new' })], incog: ['Private window', 'ctrl+shift+n', () => send('win', { a: 'incognito' })],
-  star: ['Add to favorites', 'ctrl+d', () => star()], settings: ['Settings', 'ctrl+,', () => openKind('settings')], hist: ['History', 'ctrl+h', () => newTab('chrome://history/')], dls: ['Downloads', 'ctrl+j', () => newTab('chrome://downloads/')], full: ['Full screen', 'f11', () => send('win', { a: 'full' })],
+  file: ['Open a file', 'ctrl+o', () => send('openFile')], chat: ['Messages', 'ctrl+shift+m', () => talks()], share: ['Send this page', 'ctrl+shift+s', () => sendPage(cur())], star: ['Add to favorites', 'ctrl+d', () => star()], settings: ['Settings', 'ctrl+,', () => openKind('settings')], hist: ['History', 'ctrl+h', () => newTab('chrome://history/')], dls: ['Downloads', 'ctrl+j', () => newTab('chrome://downloads/')], full: ['Full screen', 'f11', () => send('win', { a: 'full' })],
 };
 const BUTTONS = {
   back: ['Back', () => nav('back')], fwd: ['Forward', () => nav('forward')], reload: ['Reload', () => cur()?.loading ? nav('stop') : nav('reload')], home: ['Home page', () => home()], omni: ['Address bar'],
-  star: ['Favorite', () => star()], edit: ['Edit mode: reshape this page', () => edit()], split: ['Put on the side', b => sideMenu(b)], ext: ['Add-ons', b => extMenu(b)], dl: ['Downloads', b => dlMenu(b)], friends: ['Friends and browsing together', b => friendsMenu(b)], profile: ['Profiles', b => profileMenu(b)], menu: ['Menu', b => mainMenu(b)],
+  star: ['Favorite', () => star()], edit: ['Edit mode: reshape this page', () => edit()], split: ['Put on the side', b => sideMenu(b)], ext: ['Add-ons', b => extMenu(b)], dl: ['Downloads', b => dlMenu(b)], friends: ['Friends and browsing together', b => friendsMenu(b)], chat: ['Messages', () => talks()], share: ['Send this page', () => sendPage(cur())], profile: ['Profiles', b => profileMenu(b)], menu: ['Menu', b => mainMenu(b)],
 };
 /** Every setting: k key, n name, d default, plus v (CSS variable) or a (data attribute). The settings page is generated from this. */
 const SCHEMA = [
   ['Appearance', 'brush', [
-    { type: 'lang', n: 'Language', s: 'Websites and the engine’s own pages follow after a restart.' },
+    { type: 'lang', n: 'Language', s: 'Websites and the engine’s own pages follow after a restart.' }, { type: 'default', n: 'Default browser', s: 'Links and web pages from other programs open in Prizma.' },
     { k: 'theme', n: 'Theme', d: 'aurora', a: 'theme', type: 'theme' }, { k: 'mode', n: 'Brightness', d: 'dark', a: 'mode', opts: { dark: 'Dark', light: 'Light' } }, { k: 'accent', n: 'Accent color', d: '#7c9cff', v: '--accent', type: 'color' },
     { k: 'yt', get hide() { return S.set.theme === 'goryon'; }, n: 'Websites in the browser’s style', d: false, s: 'YouTube, Twitch, Reddit, Kick and Instagram get the browser’s background, glass, colors and animations too.' },
     { k: 'wall', n: 'Background', d: '', type: 'wall', tall: 1 }, { k: 'font', n: 'Font', d: '', type: 'text', s: 'The name of any installed font', ph: 'System default' }, { k: 'zoom', n: 'Interface size', d: 1, late: 1, min: .8, max: 1.5, step: .05, u: '×' }]],
@@ -83,7 +86,7 @@ const SCHEMA = [
   ['Layout', 'win', [
     { k: 'tabs', n: 'Tab position', d: 'top', a: 'tabs', opts: { top: 'Top', bottom: 'Bottom', left: 'Left', right: 'Right' } }, { k: 'shape', n: 'Tab shape', d: 'round', a: 'shape', opts: { round: 'Rounded', pill: 'Pill', square: 'Square' } }, { k: 'tabw', n: 'Tab width', d: 210, v: '--tabw', late: 1, min: 90, max: 340, u: 'px' },
     { k: 'rail', n: 'Sidebar', d: 'left', a: 'rail', opts: { left: 'Left', right: 'Right', off: 'Off' } }, { k: 'dock', n: 'Side page', d: 'right', a: 'dock', opts: { left: 'Left', right: 'Right' } }, { k: 'compact', n: 'Compact mode', d: false, a: 'compact' },
-    { k: 'bar', n: 'Toolbar buttons', d: Object.keys(BUTTONS), type: 'bar', tall: 1, s: 'Drag to rearrange, click to turn on or off' }, { k: 'off', d: ['home'], hide: 1 }]],
+    { k: 'bar', n: 'Toolbar buttons', d: Object.keys(BUTTONS), type: 'bar', tall: 1, s: 'Drag to rearrange, click to turn on or off' }, { k: 'off', d: ['home'], hide: 1 }, { k: 'hub', d: ['auto'], hide: 1 }]],
   ['Animations', 'anim', [
     { k: 'anim', n: 'Style', d: 'spring', a: 'anim', opts: { spring: 'Fluid', slide: 'Slide', fade: 'Fade', none: 'None' } }, { k: 'speed', n: 'Speed', d: 1, v: '--speed', min: .3, max: 3, step: .1, u: '×' }, { k: 'motion', n: 'Moving background', d: true, a: 'motion' }]],
   ['Home page', 'home', [
@@ -204,15 +207,14 @@ function relens() { for (const [el, L] of lensed) if (!el.isConnected) { L.f?.re
 addEventListener('pointermove', e => { if (S.set.glow) for (const el of $$('.glass')) { const r = el.getBoundingClientRect(); el.style.setProperty('--mx', e.clientX - r.x + 'px'); el.style.setProperty('--my', e.clientY - r.y + 'px'); } }, { passive: true });
 
 // ---------------------------------------------------------------- layout of the native page windows
+/** The websites on the screen: the id of each with the element whose place it fills. */
+const spots = () => new Map([[S.active, $('#main')], [S.side, $('#side')], ...$$('.place').map(e => [+e.dataset.id, e])].filter(([id]) => { const t = tabOf(id); return t?.kind === 'web' && t.live; }));
 let queued = false, last = '';
 const layout = () => { if (!queued && !trip) { queued = true; requestAnimationFrame(() => { queued = false; sendLayout(); }); } };
 function sendLayout() {
   const k = devicePixelRatio, px = (r, pad = 0) => ({ x: (r.x - pad) * k, y: (r.y - pad) * k, w: (r.width + 2 * pad) * k, h: (r.height + 2 * pad) * k });
-  const main = cur(), side = tabOf(S.side), round = document.body.classList.contains('full') ? 0 : S.set.page * k, panes = [];
-  const shown = t => t?.kind === 'web' && t.live;
-  if (shown(main)) panes.push({ id: main.id, r: round, ...px($('#main').getBoundingClientRect()) });
-  if (side && shown(side)) panes.push({ id: side.id, r: round, ...px($('#side').getBoundingClientRect()) });
-  $('#main').classList.toggle('live', !!shown(main)); document.body.classList.toggle('web', !!shown(main));
+  const at = spots(), web = at.has(S.active), round = document.body.classList.contains('full') ? 0 : S.set.page * k, panes = [...at].map(([id, e]) => ({ id, r: round, ...px(e.getBoundingClientRect()) }));
+  $('#main').classList.toggle('live', web); document.body.classList.toggle('web', web);
   const slot = $('.pop:not(.hold) .slot.ready'); if (slot && POP.ext) panes.push({ id: POP.ext, r: 10 * k, ...px(slot.getBoundingClientRect()) });
   // offsets, not client rects: the opening animation scales them
   const box = e => new DOMRect(e.offsetLeft, e.offsetTop, e.offsetWidth, e.offsetHeight);
@@ -220,8 +222,9 @@ function sendLayout() {
   const wide = p => S.set.theme === 'goryon' || p.getAnimations().some(a => a.playState === 'running');
   const holes = $$('.pop:not(.hold)').map(p => wide(p) ? { r: 30 * k, ...px(box(p), 14) } : { r: (S.set.round + 1) * k, ...px(box(p), 1) }).concat($$('.toast').map(t => ({ r: 22 * k, ...px(t.getBoundingClientRect()) })));
   follow(holes.length && !held ? panes.map(p => p.id).filter(id => id !== POP.ext) : []);
+  for (const e of $$('.call')) holes.push({ r: 22 * k, ...px(e.getBoundingClientRect()) }); // its glass is no window: it can stay for hours
   const s = $('#tabbar').getBoundingClientRect(), z = S.set.zoom, strip = { x: s.x * z, y: s.y * z, w: s.width * z, h: s.height * z }; // where another window's tab can be dropped
-  const msg = { strip, panes: placed = held?.panes || panes, holes: held && !held.bare ? [{ x: 0, y: 0, w: innerWidth * k, h: innerHeight * k, r: 0 }] : holes }, j = JSON.stringify(msg); if (j !== last) { last = j; send('layout', msg); if (S.set.yt || S.set.theme === 'goryon') lookSoon(); }
+  const msg = { strip, front: S.active, panes: placed = held?.panes || panes, holes: held && !held.bare ? [{ x: 0, y: 0, w: innerWidth * k, h: innerHeight * k, r: 0 }] : holes }, j = JSON.stringify(msg); if (j !== last) { last = j; send('layout', msg); if (S.set.yt || S.set.theme === 'goryon') lookSoon(); }
 }
 // X11 tells the new size before the new state, and a window that opens maximized is ready before this page
 let settle; const askBounds = () => { clearTimeout(settle); settle = setTimeout(() => send('win', { a: 'bounds' }), 200); }; addEventListener('resize', askBounds); askBounds();
@@ -230,11 +233,11 @@ new ResizeObserver(layout).observe($('#main')); new ResizeObserver(layout).obser
 let still = null;
 function freeze() {
   if (still && Date.now() - still.at < 400) return still.done;
-  const left = new Set([cur(), tabOf(S.side)].filter(t => t?.live).map(t => t.id)), my = still = { at: Date.now(), left, size: {} };
+  const left = new Set(spots().keys()), my = still = { at: Date.now(), left, size: {} };
   my.all = left.size ? new Promise(f => my.ok = f) : Promise.resolve(); my.done = Promise.race([my.all, new Promise(f => setTimeout(f, 300))]); for (const id of left) send('shot', { id });
   setTimeout(thaw, 800); return my.done;
 }
-const thaw = () => { if (!popped() && !held) for (const p of $$('.pane')) { p.style.backgroundImage = ''; if (!live.size) $('canvas', p)?.remove(); } };
+const thaw = () => { if (!popped() && !held) for (const p of $$('.pane, .place')) { p.style.backgroundImage = ''; if (!live.size) $('canvas', p)?.remove(); } };
 /** A still would stay behind when the page moves under an open menu: these pages keep sending pictures until the glass is gone. */
 const live = new Set();
 function follow(ids) {
@@ -248,11 +251,11 @@ function drawTab(t) {
   el.title = t.title || t.url || ''; el.setAttribute('aria-selected', t.id === S.active);
   const shared = sharing() && R.tab === t.id, key = [t.loading, t.kind, t.icon, t.url, name(t), t.muted, S.set.theme, shared].join('\n'), same = el.key === key; el.key = key;
   if (!same) el.replaceChildren( // a new icon element is empty for a frame
-    t.loading ? h('span.spin') : t.kind === 'web' ? face(t) : icon({ settings: 'gear', intro: 'star', room: 'friends', watch: 'friends' }[t.kind] || 'home'), h('b', null, raw(name(t))), shared ? icon('friends') : '', t.muted ? icon('mute') : '', h('button.x', { title: 'Close', onclick: () => closeTab(t.id) }, icon('stop')));
+    t.loading ? h('span.spin') : t.kind === 'web' ? face(t) : icon({ settings: 'gear', intro: 'star', room: 'friends', watch: 'friends', chat: 'chat' }[t.kind] || 'home'), h('b', null, raw(name(t))), shared ? icon('friends') : '', t.muted ? icon('mute') : '', h('button.x', { title: 'Close', onclick: () => closeTab(t.id) }, icon('stop')));
   el.classList.toggle('on', t.id === S.active); el.classList.toggle('side', t.id === S.side); el.classList.toggle('pin', !!t.pin); el.classList.toggle('asleep', t.kind === 'web' && !t.live);
   return el;
 }
-const name = t => t.kind === 'settings' ? tr('Settings') : t.kind === 'start' ? tr('New tab') : t.kind === 'intro' ? 'Prizma' : t.kind === 'room' ? tr('Room') : t.kind === 'watch' ? R?.info.title || tr('Shared tab') : t.title || site(t.url) || t.url;
+const name = t => t.kind === 'settings' ? tr('Settings') : t.kind === 'start' ? tr('New tab') : t.kind === 'intro' ? 'Prizma' : t.kind === 'room' ? tr('Room') : t.kind === 'chat' ? tr('Messages') : t.kind === 'watch' ? R?.info.title || tr('Shared tab') : t.title || site(t.url) || t.url;
 function drawTabs() {
   const box = $('#tabs'); S.tabs.sort((a, b) => !!b.pin - !!a.pin);
   S.tabs.forEach(drawTab); const want = S.tabs.map(t => t.el), have = $$('.tab:not(.bye)', box);
@@ -279,8 +282,9 @@ function pill() {
 }
 new ResizeObserver(() => pill()).observe($('#tabs'));
 
-function newTab(url, { bg, opener, at, side, pin, title, icon: ic, lazy, kind } = {}) {
-  const t = { id: newId(), url: url || '', title: title || '', icon: ic, kind: kind || (url ? 'web' : 'start'), pin, opener };
+function newTab(url, { bg, opener, at, side, pin, title, icon: ic, lazy, kind, app } = {}) {
+  if (!url && !kind) url = S.exts?.find(e => e.enabled && e.newtab)?.newtab;
+  const t = { id: newId(), url: url || '', title: title || '', icon: ic, kind: kind || (url ? 'web' : 'start'), pin, opener, app };
   const i = opener ? S.tabs.findIndex(x => x.id === opener) + 1 : 0; S.tabs.splice(at ?? (i || S.tabs.length), 0, t);
   if (side) { dock(t.id); return t; }
   if (!bg && !lazy) activate(t.id); else { if (!lazy) wake(t); drawTabs(); }
@@ -291,21 +295,21 @@ const openKind = kind => { const t = S.tabs.find(t => t.kind === kind); if (t) r
 function wake(t) {
   if (t.kind !== 'web' || t.live || t.waking) return; t.waking = t.loading = true;
   const r = $(t.id === S.side ? '#side' : '#main').getBoundingClientRect(), k = devicePixelRatio;
-  send('open', { id: t.id, url: t.url, rect: { w: r.width * k, h: r.height * k } });
+  send('open', { id: t.id, url: t.url, panel: !!t.app?.startsWith('ext:'), rect: { w: r.width * k, h: r.height * k } });
 }
 function activate(id) {
   const t = tabOf(id); if (!t) return; closePops();
   if (id === S.side) { send('focus', { id }); return drawTabs(); }
   if (/^chrome:\/\/extensions/.test(cur()?.url)) send('exts'); // an add-on switched on there needs its background page
   S.active = id; t.seen = Date.now(); wake(t); drawTabs(); drawPanes(); drawOmni(); send('title', { text: name(t) + ' – Prizma' });
-  if (t.kind === 'start') { focusOmni(); } else if (t.live) send('focus', { id });
+  if (t.kind === 'start') { focusOmni(); } else if (t.kind === 'chat') omni.blur(); else if (t.live) send('focus', { id });
 }
 function drawPanes() {
   document.body.classList.toggle('intro', cur()?.kind === 'intro' && introAt < 2);
   for (const [q, id] of [['#main', S.active], ['#side', S.side]]) {
     const p = $(q), t = tabOf(id); p.hidden = !t; if (!t) { p.replaceChildren(); continue; }
     const key = t.kind + t.id + !!t.live; if (p.dataset.key === key) continue; p.dataset.key = key; p.style.backgroundImage = '';
-    p.replaceChildren(t.kind === 'start' ? startPage(!$('.start', p)) : t.kind === 'settings' ? settingsPage(!$('.set', p)) : t.kind === 'intro' ? introPage() : t.kind === 'room' ? R?.view || '' : t.kind === 'watch' ? R?.screen.el || '' : t.live ? '' : h('div.wait', null, h('span.spin')));
+    p.replaceChildren(t.kind === 'start' ? startPage(!$('.start', p)) : t.kind === 'settings' ? settingsPage(!$('.set', p)) : t.kind === 'intro' ? introPage() : t.kind === 'room' ? R?.view || '' : t.kind === 'chat' ? chatPage() : t.kind === 'watch' ? R?.screen.el || '' : t.live ? '' : h('div.wait', null, h('span.spin')));
   }
   $('#split').hidden = !tabOf(S.side); relens(); layout(); if (R?.screen.video.srcObject) R.screen.video.play().catch(() => {}); // it stops when its place in the page changes
 }
@@ -323,7 +327,7 @@ function closeTab(id) { const t = tabOf(id); if (!t) return; t.nap = false; if (
 /** `moved`: it lives on in another window. */
 function gone(id, moved) {
   const i = S.tabs.findIndex(t => t.id === id); if (i < 0) return; const [t] = S.tabs.splice(i, 1);
-  if (t.kind === 'intro') { S.set.intro = true; persist(); }
+  if (t.kind === 'intro') { S.set.intro = true; persist(); } if (t.kind === 'chat') hubStop();
   if (t.kind === 'web' && !moved) { S.closed.push({ url: t.url, title: t.title, icon: t.icon, at: i }); S.closed.splice(0, S.closed.length - 25); }
   if (S.side === id) S.side = 0; if (R?.tab === id) roomGone();
   if (S.active === id) { const free = S.tabs.filter(x => x.id !== S.side), n = tabOf(t.opener) || S.tabs[i] || S.tabs[i - 1]; const pick = n && n.id !== S.side ? n : free[0]; if (pick) activate(pick.id); else newTab(); }
@@ -380,7 +384,7 @@ function sortable(box, sel, done, out) {
 sortable($('#tabs'), '.tab', (a, b) => { S.tabs.splice(b, 0, ...S.tabs.splice(a, 1)); drawTabs(); }, tear);
 /** A tab pulled out of the strip goes on in a window of its own, which follows the pointer to wherever it is dropped: another monitor, or another window's strip. */
 function tear(i, e, grab) {
-  const t = S.tabs[i]; if (!t || t.waking || /^(room|watch|intro)$/.test(t.kind) || sharing() && R.tab === t.id) return;
+  const t = S.tabs[i]; if (!t || t.waking || /^(room|watch|intro|chat)$/.test(t.kind) || sharing() && R.tab === t.id) return;
   const { el, opener, ...tab } = t, r = S.tabs[0].el.getBoundingClientRect(), z = S.set.zoom, solo = S.tabs.length === 1; let x, y; const at = m => { if (m.type !== 'pointercancel') { x = m.screenX; y = m.screenY; } return { x, y }; };
   closePops(); send('tear', { id: t.id, solo, tab, gx: (r.x + grab.x) * z, gy: (r.y + grab.y) * z, ...at(e) }); if (!solo) gone(t.id, true);
   return { move: m => send('follow', at(m)), up: m => send('drop', at(m)) };
@@ -409,14 +413,16 @@ function drawOmni() {
   $('.sec', omniBox).replaceChildren(icon(!web ? 'search' : t.url.startsWith('http:') && !/^(localhost|127\.)/.test(site(t.url)) ? 'warn' : 'lock')); $('.sec', omniBox).classList.toggle('bad', web && t.url.startsWith('http:'));
   $('.sec', omniBox).title = web && t.url.startsWith('http:') ? tr('The connection is not encrypted') : ''; omniBox.classList.toggle('busy', !!t.loading);
   const B = q => $(`[data-b=${q}]`); if (B('back')) B('back').disabled = !t.back && !t.past?.length; if (B('fwd')) B('fwd').disabled = !t.fwd; B('reload')?.replaceChildren(icon(t.loading ? 'stop' : 'reload')); B('edit')?.classList.toggle('lit', !!t.editing); B('star')?.classList.toggle('lit', web && S.favs.some(f => f.url === t.url)); B('split')?.classList.toggle('lit', !!S.side);
-  const amo = web && t.url.match(/^https:\/\/addons\.mozilla\.org\/(?:[\w-]+\/)?(?:firefox|android)\/addon\/([^/?#]+)/);
-  $('#site').replaceChildren(...(amo ? [h('button.chip', { onclick: () => { toast('Downloading and converting the add-on…'); send('extGet', { id: t.id, url: `https://addons.mozilla.org/firefox/downloads/latest/${amo[1]}/latest.xpi` }); } }, '+ Install in Prizma')] : S.incognito ? [h('span.chip', null, 'Private')] : R?.tab === t.id ? [h('button.chip', { title: 'Room', onclick: roomShow }, T`${R.mates.size + 1} here`)] : []));
+  const amo = web && t.url.match(/^https:\/\/addons\.mozilla\.org\/(?:[\w-]+\/)?(?:firefox|android)\/addon\/([^/?#]+)/), cws = web && t.url.match(/^https:\/\/chromewebstore\.google\.com\/detail\/(?:[^/?#]+\/)?([a-p]{32})/);
+  const from = !S.incognito && (amo ? `https://addons.mozilla.org/firefox/downloads/latest/${amo[1]}/latest.xpi` : cws && crx(cws[1]));
+  $('#site').replaceChildren(...(from ? [h('button.chip', { onclick: () => { toast('Downloading and converting the add-on…', { key: 'ext' }); send('extGet', { id: t.id, url: from }); } }, '+ Install in Prizma')] : S.incognito ? [h('span.chip', null, 'Private')] : R?.tab === t.id ? [h('button.chip', { title: 'Room', onclick: roomShow }, T`${R.mates.size + 1} here`)] : []));
   activity(); roomButton();
 }
 const pretty = u => { try { return decodeURI(u).replace(/^https:\/\/(www\.)?/, '').replace(/^([^/]+)\/$/, '$1'); } catch { return u; } };
 function focusOmni() { send('focus', {}); setTimeout(() => { omni.focus(); omni.select(); }, 0); }
 function toUrl(q) {
   q = q.trim(); if (/^(https?|file|chrome|chrome-extension|view-source|about|data):/i.test(q)) return q;
+  if (/^\/[^/]|^[a-z]:[\\/]/i.test(q)) return 'file://' + encodeURI((q[0] === '/' ? '' : '/') + (S.windows ? q.replace(/\\/g, '/') : q)).replace(/[?#]/g, encodeURIComponent);
   if (/^(localhost|\d{1,3}(\.\d{1,3}){3}|\[[\da-f:]+\])(:\d+)?([/?#].*)?$/i.test(q)) return 'http://' + q;
   if (/^[^\s/?#@]+\.[a-z\u00a1-\uffff]{2,}(:\d+)?([/?#]\S*)?$/i.test(q)) return 'https://' + q;
   const e = S.set.engine === 'own' && S.set.engineUrl.includes('%s') ? S.set.engineUrl : (ENGINES[S.set.engine]?.[1] || ENGINES.google[1]); return e.replace('%s', encodeURIComponent(q));
@@ -475,11 +481,16 @@ addEventListener('pointerdown', e => { if (popped() && !e.target.closest('.pop')
 const item = (t, ic, f, hint) => h('button.row', { onclick: () => { closePops(); f(); } }, icon(ic), h('span', null, t), hint ? h('small', null, hint) : null);
 const act = (a, ic) => item(ACT[a][0], ic, ACT[a][2], keyName(S.set.keys[a] ?? ACT[a][1]));
 const keyName = k => k.split('+').map(x => ({ left: '←', right: '→' })[x] || tr(x[0].toUpperCase() + x.slice(1))).join(' + ');
-function toast(text) { const t = h('div.toast.glass', null, text); $('#toasts').append(t); relens(); layout(); setTimeout(layout, 700); setTimeout(() => { t.remove(); relens(); layout(); }, 3200); }
+/** One with a `key` changes instead of coming again; `on` is what a click on it does. */
+function toast(text, { key, on } = {}) {
+  let t = key && $(`#toasts [data-key="${key}"]`); const n = h('div.toast.glass', { ...(key && { 'data-key': key }), ...(on && { onclick: () => { n.remove(); layout(); on(); }, style: 'cursor:pointer' }) }, text);
+  if (t) { t.replaceChildren(...n.childNodes); clearTimeout(t.end); } else { $('#toasts').append(t = n); relens(); layout(); setTimeout(layout, 700); }
+  t.end = setTimeout(() => { t.remove(); relens(); layout(); }, on ? 6000 : 3200);
+}
 
 function mainMenu(b) {
   const z = a => () => nav(a);
-  pop(b, [act('newtab', 'plus'), act('win', 'win'), act('incog', 'mask'), h('hr'), act('hist', 'hist'), act('dls', 'dl'), item('Manage add-ons', 'ext', () => newTab('chrome://extensions/')), h('hr'),
+  pop(b, [act('newtab', 'plus'), act('win', 'win'), act('incog', 'mask'), h('hr'), act('file', 'file'), act('hist', 'hist'), act('dls', 'dl'), item('Manage add-ons', 'ext', () => newTab('chrome://extensions/')), h('hr'),
     h('div.row', null, icon('search'), h('span', null, 'Zoom'), h('button.btn', { onclick: z('out') }, '−'), h('button.btn', { onclick: z('reset') }, '100%'), h('button.btn', { onclick: z('in') }, '+')),
     item('Find on page', 'find', z('find'), keyName('ctrl+f')), item('Print', 'print', z('print'), keyName('ctrl+p')), item('Save page', 'dl', z('savepage')), item('Page source', 'code', z('source')), item('Developer tools', 'code', z('devtools'), 'F12'), h('hr'), styled(cur()?.url) && S.set.theme !== 'goryon' ? item(S.set.yt ? 'Websites as they are' : 'Websites in the browser’s style', 'brush', () => setOpt('yt', !S.set.yt)) : null, act('full', 'full'), act('settings', 'gear'),
     item(UP ? T`Update: ${UP.version}` : 'Check for updates', 'dl', () => UP ? updateAsk() : updateCheck(true), 'Prizma ' + S.version)], { kind: 'menu' });
@@ -489,7 +500,8 @@ function tabMenu(t, e) {
 }
 function sideMenu(b) {
   if (S.side) return toggleSide(); const others = S.tabs.filter(t => t.kind === 'web' && t.id !== S.active), c = cur();
-  pop(b, [h('h3', null, 'What should go on the side?'), c.kind === 'web' ? item('The page in front', 'split', () => { const id = c.id; newTab(); dock(id); }) : null, ...others.map(t => h('button.row', { onclick: () => { closePops(); dock(t.id); } }, face(t), h('span', null, raw(name(t))))), others.length || c.kind === 'web' ? h('hr') : null, ...S.favs.slice(0, 8).map(f => h('button.row', { onclick: () => { closePops(); newTab(f.url, { side: true, title: f.title, icon: f.icon }); } }, face({ guess: 1, ...f }), h('span', null, raw(f.title))))], { kind: 'side' });
+  const chat = S.tabs.find(t => t.kind === 'chat');
+  pop(b, [h('h3', null, 'What should go on the side?'), S.incognito ? null : item('Messages', 'chat', () => chat ? dock(chat.id) : newTab('', { kind: 'chat', side: true })), c.kind === 'web' ? item('The page in front', 'split', () => { const id = c.id; newTab(); dock(id); }) : null, ...others.map(t => h('button.row', { onclick: () => { closePops(); dock(t.id); } }, face(t), h('span', null, raw(name(t))))), others.length || c.kind === 'web' ? h('hr') : null, ...S.favs.slice(0, 8).map(f => h('button.row', { onclick: () => { closePops(); newTab(f.url, { side: true, title: f.title, icon: f.icon }); } }, face({ guess: 1, ...f }), h('span', null, raw(f.title))))], { kind: 'side' });
 }
 function dlKids() {
   const size = n => n > 1e9 ? (n / 1e9).toFixed(2) + ' GB' : n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.ceil(n / 1e3) + ' kB', l = [...S.dls.values()].reverse();
@@ -520,13 +532,34 @@ function extKids() {
 }
 const SIZE = {}; // the last size of every add-on's window: next time it opens at that
 function extOpen(b, e) {
-  closePops(); if (!e.popup) return e.options ? newTab(e.options) : toast(T`${e.name} has no window of its own, it works in the background`);
+  closePops(); const t = cur().live ? cur() : S.tabs.find(t => t.live); // the press is a key that some page has to get
+  if (!e.popup) return e.button && t ? send('extClick', { id: t.id, ext: e.id }) : e.options ? newTab(e.options) : toast(T`${e.name} has no window of its own, it works in the background`);
   const z = S.set.zoom, [w, hh] = SIZE[e.id] || [320, 240], show = () => { slot.classList.add('ready'); layout(); }; // the add-on's window is not enlarged with the interface
   const slot = h('div.slot', { style: `width:${w / z}px;height:${hh / z}px;display:grid;place-items:center;border-radius:10px;background:#fff2` }, h('span.spin')); pop(b, [slot], { kind: 'extpop' }); Object.assign(POP, { ext: -(S.win * 10) - 2, addon: e.id, show });
-  const k = devicePixelRatio / z; send('popup', { url: e.popup, rect: { w: w * k, h: hh * k } }); setTimeout(show, 1200);
+  const k = devicePixelRatio / z; send('popup', { url: e.popup, rect: { w: w * k, h: 600 * k }, ...(e.press && t ? { id: t.id, ext: e.id } : {}) }); setTimeout(show, 1200);
+}
+const chromium = navigator.userAgent.match(/Chrome\/([\d.]+)/)?.[1] || '158.0.0.0';
+const crx = id => `https://clients2.google.com/service/update2/crx?response=redirect&prodversion=${chromium}&acceptformat=crx2,crx3&x=id%3D${id}%26uc`;
+/** The stores' newer versions go in by themselves, and so does what an older Prizma has converted worse. */
+async function extUpdates() {
+  const l = (S.exts || []).filter(e => e.enabled && e.origin?.from), q = l.filter(e => e.origin.from === 'chrome').map(e => `&x=id%3D${e.id}%26uc`).join('');
+  if (q) send('extNew', { q: `&prodversion=${chromium}${q}` });
+  for (const { name, origin: o } of l.filter(e => e.origin.from === 'firefox')) try {
+    const api = p => fetch('https://addons.mozilla.org/api/v5/addons/' + p).then(r => r.json());
+    const a = o.ref ? await api(`addon/${encodeURIComponent(o.ref)}/`) : (await api(`search/?type=extension&q=${encodeURIComponent(name.slice(0, 90))}`)).results.find(a => a.guid.replace(/[^a-z0-9]/gi, '_') === o.folder), v = a?.current_version;
+    if (v?.file?.url && (o.stale || v.version !== o.version)) send('extGet', { url: v.file.url, quiet: true });
+  } catch {} // next time
 }
 function xpiAsk(x) {
   pop(null, [h('h3', null, T`Install ${x.name}?`), h('p.dim', null, T`Version ${x.version}. It asks for:`), h('p', null, x.perms.length ? x.perms.join(', ').replace('<all_urls>', tr('the data of every website')) : 'No special permission.'), ...x.notes.map(n => h('p', null, '⚠️ ' + tr(n))), h('div.btns', null, h('button.btn', { onclick: closePops }, 'Cancel'), h('button.btn.go', { onclick: () => { closePops(); send('extLoad', { dir: x.dir }); } }, 'Install'))], { kind: 'xpi', center: true, width: 420 });
+}
+
+// ---------------------------------------------------------------- default browser
+const makeDefault = pdf => send('default', { a: 'set', pdf });
+/** Once in the life of a profile, and not over the introduction, which has the same button. */
+function defaultAsk() {
+  if (S.default !== false || S.set.asked || !S.updatable || popped() || cur()?.kind === 'intro') return; S.set.asked = true; persist();
+  pop(null, [h('h3', null, 'Should links open in Prizma?'), h('p', null, 'Links in other programs and web pages saved on your computer would open here. You can change it in the settings at any time.'), h('div.btns', null, h('button.btn', { onclick: closePops }, 'Not now'), h('button.btn.go', { onclick: () => { closePops(); makeDefault(); } }, 'Make it the default'))], { kind: 'default', center: true, width: 380 });
 }
 
 // ---------------------------------------------------------------- updates
@@ -552,7 +585,7 @@ function updateShow() {
 /** Add-ons that version 0.1 converted badly: the original has to be fetched again. The folder name is the add-on's id with _ for every sign. */
 function oldExts(list) {
   if (!list?.length) return; const id = f => f.replace(/^_(.{8})_(.{4})_(.{4})_(.{4})_(.{12})_$/, '{$1-$2-$3-$4-$5}').replace(/^([^_{]+)_/, '$1@').replace(/_/g, '.');
-  pop(null, [h('h3', null, 'An add-on has to be installed again'), h('p', null, 'The previous Prizma converted it badly, so it did not work. The new one handles it well, it only needs a fresh copy.'), ...list.map(f => h('div.row', null, icon('ext'), h('span', null, id(f)), h('button.btn.go', { onclick: () => { closePops(); toast('Downloading and converting…'); send('extGet', { url: `https://addons.mozilla.org/firefox/downloads/latest/${encodeURIComponent(id(f))}/latest.xpi` }); } }, 'Reinstall')))], { kind: 'oldext', center: true, width: 420 });
+  pop(null, [h('h3', null, 'An add-on has to be installed again'), h('p', null, 'The previous Prizma converted it badly, so it did not work. The new one handles it well, it only needs a fresh copy.'), ...list.map(f => h('div.row', null, icon('ext'), h('span', null, id(f)), h('button.btn.go', { onclick: () => { closePops(); toast('Downloading and converting…', { key: 'ext' }); send('extGet', { url: `https://addons.mozilla.org/firefox/downloads/latest/${encodeURIComponent(id(f))}/latest.xpi` }); } }, 'Reinstall')))], { kind: 'oldext', center: true, width: 420 });
 }
 
 // ---------------------------------------------------------------- start page
@@ -609,13 +642,14 @@ function control(i) {
   if (i.type === 'friends') return friendsSettings();
   if (i.type === 'io') { const t = h('textarea.field', { spellcheck: false, value: JSON.stringify(S.set, null, 1) }); return h('div', null, t, h('div.btns', { style: 'padding:8px 0' }, h('button.btn', { onclick: () => { t.select(); document.execCommand('copy'); toast('Copied to the clipboard'); } }, 'Copy'), h('button.btn.go', { onclick: () => { try { S.set = clean(JSON.parse(t.value)); persist(); apply(); redrawSettings(); toast('Settings loaded'); } catch { toast('This is not a valid settings file'); } } }, 'Load'))); }
   if (i.type === 'lang') return langs();
+  if (i.type === 'default') { if (S.default === undefined) send('default'); return S.default ? h('span.dim', null, 'Prizma is the default ✓') : h('div.btns', { style: 'padding:0' }, h('button.btn.go', { onclick: () => makeDefault() }, 'Make it the default'), S.windows ? null : h('button.btn', { onclick: () => makeDefault(true) }, 'Open PDF files with it')); }
   if (i.type === 'intro') return h('button.btn', { onclick: () => { introAt = 0; openKind('intro'); redrawSettings(); } }, 'Open');
   if (i.type === 'engine') return h('button.btn', { onclick: () => newTab('chrome://settings/') }, 'Open');
   if (i.type === 'secret') { const f = h('input.field', { placeholder: 'Code…', style: 'font-size:22px;text-align:center;letter-spacing:.12em;padding:16px', spellcheck: false, 'aria-label': 'Code' }); const go = () => { if (f.value.trim().toLowerCase() === 'goryon') unlock(); else { f.animate([{ translate: '-9px' }, { translate: '9px' }, { translate: '-5px' }, { translate: '0' }], 260); toast('This code does not open anything 🤔'); } }; f.onkeydown = e => { if (e.key === 'Enter') go(); }; return h('div', null, f, h('div.btns', { style: 'padding:12px 0' }, h('button.btn.go', { onclick: go }, 'Redeem'))); }
   return '';
 }
 /** Keeps only known settings of the right type, so a bad import cannot break the interface. */
-const clean = o => { const r = { ...structuredClone(DEF), unlocked: !!o?.unlocked, intro: !!o?.intro }; for (const k in DEF) if (o && typeof o[k] === typeof DEF[k] && Array.isArray(o[k]) === Array.isArray(DEF[k]) && o[k] !== null) r[k] = o[k]; if (r.startup === 'restore') r.startup = 'start'; /* the default until 1.2 */ for (const b in BUTTONS) if (!r.bar.includes(b)) r.bar.splice(r.bar.indexOf('profile'), 0, b); if (r.theme === 'goryon' && !r.unlocked) r.theme = 'aurora'; return r; };
+const clean = o => { const r = { ...structuredClone(DEF), unlocked: !!o?.unlocked, intro: !!o?.intro, asked: !!o?.asked }; for (const k in DEF) if (o && typeof o[k] === typeof DEF[k] && Array.isArray(o[k]) === Array.isArray(DEF[k]) && o[k] !== null) r[k] = o[k]; if (r.startup === 'restore') r.startup = 'start'; /* the default until 1.2 */ for (const b in BUTTONS) if (!r.bar.includes(b)) r.bar.splice(r.bar.indexOf('profile'), 0, b); if (r.theme === 'goryon' && !r.unlocked) r.theme = 'aurora'; return r; };
 function record(btn, a) {
   const k = $('kbd', btn); k.classList.add('rec'); k.textContent = tr('Press it…'); send('keys', { list: [] });
   const f = e => { e.preventDefault(); e.stopPropagation(); if (['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return; removeEventListener('keydown', f, true); const base = e.code.replace(/^(Key|Digit)/, '').replace(/^Arrow/, '').replace('Comma', ',').toLowerCase(), mods = (e.ctrlKey ? 'ctrl+' : '') + (e.altKey ? 'alt+' : '') + (e.shiftKey ? 'shift+' : ''); if (base !== 'escape') { if (e.ctrlKey && e.altKey) toast('Ctrl + Alt would clash with AltGr'); else if (!/^([a-z0-9,]|f\d+|tab|left|right)$/.test(base) || (!mods && !/^f\d/.test(base))) toast('It needs Ctrl or Alt, or a function key'); else { const c = mods + base; for (const o in ACT) if (o !== a && (S.set.keys[o] ?? ACT[o][1]) === c) S.set.keys[o] = ''; S.set.keys[a] = c; persist(); } } syncKeys(); redrawSettings(); };
@@ -637,7 +671,7 @@ function introPage() {
   const steps = [
     () => [h('img.prism', { src: 'logo.svg', alt: '' }), h('h1', null, 'Welcome to Prizma'), h('p', null, 'A browser made of glass, shaped by you.'), langs()],
     () => [h('h1', null, 'Make it yours'), h('p', null, 'Click on what you like, it changes right away.'), h('div.glass', null, ['theme', 'mode', 'yt'].map(opt))],
-    () => [h('h1', null, 'Your place, your order'), h('p', null, 'Where should the tabs be, and what should I call you?'), h('div.glass', null, ['tabs', 'rail', 'name'].map(opt))],
+    () => [h('h1', null, 'Your place, your order'), h('p', null, 'Where should the tabs be, and what should I call you?'), h('div.glass', null, ['tabs', 'rail', 'name'].map(opt), optRow(SCHEMA[0][2].find(i => i.type === 'default')))],
     () => [h('h1', null, 'Four things worth trying'), h('div.cards', null, card('edit', 'Reshape any page', T`Press ${keyName(S.set.keys.edit ?? ACT.edit[1])}, then move, recolor, paint over or replace anything on a website. It stays that way.`), card('ext', 'Chrome and Firefox add-ons', 'Both stores work: open an add-on’s page and install it with one click.'),
       card('split', 'Two pages at once', 'Pin sites to the sidebar and they open next to the page you are on.'), card('friends', 'Browse together', 'Invite a friend: they see your tab live, and can click in it too if you let them.'))],
   ], end = introAt === steps.length - 1, done = () => closeTab(S.tabs.find(t => t.kind === 'intro').id), fresh = introAt !== introWas; introWas = introAt;
@@ -673,23 +707,23 @@ const ON = {
     apply(); const old = m.session?.tabs || []; let on;
     if (m.alive.length && !m.adopt) { // the interface has crashed, its pages have not
       for (const o of old) { const i = m.alive.findIndex(a => a.url === o.url); if (i < 0) newTab(o.url, { ...o, lazy: true }); else S.tabs.push({ ...o, ...m.alive.splice(i, 1)[0], kind: 'web', live: true }); if (o.on) on = S.tabs.at(-1).id; }
-      S.tabs.push(...m.alive.map(t => ({ ...t, kind: 'web', live: true, icon: '' }))); m.url = null;
+      S.tabs.push(...m.alive.map(t => ({ ...t, kind: 'web', live: true, icon: '' }))); m.urls = [];
     } else if (S.set.startup === 'tabs' && !m.incognito) for (const t of old) { const n = newTab(t.url, { ...t, lazy: true }); if (t.on) on = n.id; } else if (!m.incognito) S.closed = old.map((t, at) => ({ ...t, at })); // the last ones come back like any closed tab
-    if (m.adopt) ON.adopt({ tab: m.adopt }); else if (m.url) newTab(toUrl(m.url)); else if (S.tabs.length) activate(on || S.tabs[0].id); else if (S.set.startup === 'url' && S.set.homeUrl && !m.incognito) newTab(toUrl(S.set.homeUrl)); else newTab();
-    if (S.first && !S.set.intro && !m.url) openKind('intro');
-    friendsStart(m.friends); if (S.first) { setTimeout(updateCheck, 8e3); setInterval(updateCheck, 6 * 36e5); setTimeout(oldExts, 1500, m.oldExts); } setTimeout(send, 2500, 'exts');
+    if (m.adopt) ON.adopt({ tab: m.adopt }); else if (m.urls.length) m.urls.forEach(u => newTab(toUrl(u))); else if (S.tabs.length) activate(on || S.tabs[0].id); else if (S.set.startup === 'url' && S.set.homeUrl && !m.incognito) newTab(toUrl(S.set.homeUrl)); else newTab();
+    if (S.first && !S.set.intro && !m.urls.length) openKind('intro');
+    friendsStart(m.friends); if (S.first) { setTimeout(updateCheck, 8e3); setInterval(updateCheck, 6 * 36e5); setTimeout(extUpdates, 3e4); setInterval(extUpdates, 12 * 36e5); setTimeout(oldExts, 1500, m.oldExts); setTimeout(send, 3e3, 'default'); } setTimeout(send, 2500, 'exts');
   },
-  lang(m) { speak(m); if (R) R.view = roomView(); for (const t of S.tabs) if (t.el) t.el.key = ''; for (const p of $$('.pane')) p.dataset.key = ''; apply(); drawTabs(); drawPanes(); send('title', { text: name(cur()) + ' – Prizma' }); },
+  lang(m) { speak(m); chatPage.el = null; if (R) R.view = roomView(); for (const t of S.tabs) if (t.el) t.el.key = ''; for (const p of $$('.pane')) p.dataset.key = ''; apply(); drawTabs(); drawPanes(); send('title', { text: name(cur()) + ' – Prizma' }); },
   tab(m) {
     const t = tabOf(m.id); if (!t) return; const { t: _, id, ...o } = m;
     if (S.set.theme === 'goryon' && isYT(o.url ?? t.url)) delete o.icon; // the theme's own icon: it would stay in the favourites and the history
-    if (o.url !== undefined && o.url !== t.url) { t.icon = ''; } Object.assign(t, o); if (o.icon === null) t.icon = '';
+    if (o.url !== undefined && o.url !== t.url) { t.icon = ''; } Object.assign(t, o); if (o.icon === null) t.icon = ''; if (t.hub) return;
     if ((o.title || o.icon) && S.set.remember && !S.incognito && /^https?:/.test(t.url)) { let e = S.hist.find(x => x.url === t.url); if (!e) { S.hist.unshift(e = { url: t.url, n: 0 }); S.hist.length = Math.min(S.hist.length, 3000); } if (o.title) { e.n++; e.title = o.title; } if (t.icon) e.icon = t.icon; saveHist(); }
     if (o.icon) { const f = S.favs.find(f => site(f.url) === site(t.url)); if (f && f.icon !== o.icon) { f.icon = o.icon; saveFavs(); } }
     drawTab(t); if (id === S.active) { drawOmni(); if (o.title) send('title', { text: name(t) + ' – Prizma' }); } roomInfo(t); saveSession();
   },
-  created(m) { const t = tabOf(m.id); if (!t) return send('close', m); t.live = true; t.waking = false; if (sharing() && R.tab === m.id) roomFilm(); drawTab(t); drawPanes(); if (m.id === S.active && document.activeElement !== omni) send('focus', { id: m.id }); },
-  closed(m) { const t = tabOf(m.id); if (!t?.nap) return gone(m.id); t.nap = t.live = t.back = t.fwd = false; if ([S.active, S.side].includes(t.id)) wake(t); drawTab(t); drawPanes(); },
+  created(m) { const t = tabOf(m.id); if (!t) return send('close', m); t.live = true; t.waking = false; if (t.hub) return chatDraw(true); if (sharing() && R.tab === m.id) roomFilm(); drawTab(t); drawPanes(); if (m.id === S.active && document.activeElement !== omni) send('focus', { id: m.id }); },
+  closed(m) { const t = tabOf(m.id); if (t?.hub) return hubGone(m.id); if (!t?.nap) return gone(m.id); t.nap = t.live = t.back = t.fwd = false; if ([S.active, S.side].includes(t.id)) wake(t); drawTab(t); drawPanes(); },
   nap(m) { const t = tabOf(m.id); if (t) Object.assign(t, { nap: true, past: [...t.past || [], ...m.back] }); },
   over(m) { $('#tabbar').classList.toggle('over', !!m.on); },
   /** A tab comes from another window, onto this place of the strip. */
@@ -699,16 +733,16 @@ const ON = {
   },
   first() { S.first = !S.incognito; saveSession(); },
   saved(m) { if (m.key === 'settings') { S.set = clean(m.value); apply(); redrawSettings(); } else if (m.key === 'favs') { S.favs = m.value; rail(); refreshStart(); } else S.hist = m.value; },
-  popup(m) { const i = S.tabs.findIndex(t => t.id === m.opener); S.tabs.splice(i + 1, 0, { id: m.id, url: m.url, title: '', kind: 'web', live: true, loading: true, opener: m.opener }); if (m.bg) return drawTabs(); activate(m.id); roomFollow(tabOf(m.id)); },
+  popup(m) { const i = S.tabs.findIndex(t => t.id === m.opener || t.kind === 'chat' && tabOf(m.opener)?.hub); S.tabs.splice(i + 1, 0, { id: m.id, url: m.url, title: '', kind: 'web', live: true, loading: true, opener: m.opener }); if (m.bg) return drawTabs(); activate(m.id); roomFollow(tabOf(m.id)); },
   open(m) { const t = newTab(toUrl(m.url), m); if (!m.bg && !m.side) roomFollow(t); },
   focus() { if (POP.kind !== 'xpi') closePops(); omni.blur(); document.activeElement?.blur?.(); },
   async shot(m) {
-    const my = still, i = new Image(); if (!my?.left.has(m.id)) return;
-    if (m.data) { i.src = 'data:image/webp;base64,' + m.data; await i.decode().catch(() => {}); my.size[m.id] = i.width; if (m.id === S.active || m.id === S.side) $(m.id === S.side ? '#side' : '#main').style.backgroundImage = `url(${i.src}), linear-gradient(#fff, #fff)`; } // white: pages without a background are transparent here
+    if (m.for) return shots.get(m.for)?.(m.data); const my = still, i = new Image(); if (!my?.left.has(m.id)) return;
+    if (m.data) { i.src = 'data:image/webp;base64,' + m.data; await i.decode().catch(() => {}); my.size[m.id] = i.width; const p = spots().get(m.id); if (p) p.style.backgroundImage = `url(${i.src}), linear-gradient(#fff, #fff)`; } // white: pages without a background are transparent here
     my.left.delete(m.id); if (!my.left.size) requestAnimationFrame(() => requestAnimationFrame(my.ok)); // painted by then
   },
   async frame(m) {
-    const p = m.id === S.active ? $('#main') : m.id === S.side ? $('#side') : 0, pic = p && live.has(m.id) && await createImageBitmap(new Blob([Uint8Array.fromBase64(m.data)])).catch(() => 0);
+    const p = spots().get(m.id), pic = p && live.has(m.id) && await createImageBitmap(new Blob([Uint8Array.fromBase64(m.data)])).catch(() => 0);
     if (pic && live.has(m.id)) { let c = $('canvas', p); if (!c) p.append(c = h('canvas')); c.width = pic.width; c.height = pic.height; c.getContext('bitmaprenderer').transferFromImageBitmap(pic); }
     send('shown', { id: m.id, n: m.n });
   },
@@ -719,6 +753,15 @@ const ON = {
   profiles(m) { S.profiles = m.list; toolbar(); redrawSettings(); },
   exts(m) { S.exts = Array.isArray(m.list) ? m.list : []; refill('ext', extKids); },
   xpi(m) { xpiAsk(m.ext); },
+  extNew(m) { for (const a of new DOMParser().parseFromString(m.xml || '', 'text/xml').querySelectorAll('app')) { const o = S.exts?.find(e => e.id === a.getAttribute('appid'))?.origin, v = a.querySelector('updatecheck')?.getAttribute('version'); if (v && o && (o.stale || v !== o.version)) send('extGet', { url: crx(a.getAttribute('appid')), quiet: true }); } },
+  extDl(m) { toast(T`Downloading the add-on: ${m.pct}%`, { key: 'ext' }); },
+  go(m) { activate(m.id); },
+  fromExt({ ext, ask: a }) {
+    const e = S.exts?.find(e => e.id === ext);
+    if ('open' in a) newTab(a.open && toUrl(a.open), { bg: a.bg });
+    else if ('side' in a) { const t = S.tabs.find(t => t.app === 'ext:' + ext); if (t) closeTab(t.id); if (a.side) newTab(a.side, { side: true, title: e?.name, icon: e?.icon, app: 'ext:' + ext }); }
+    else if (a.popup) extOpen($('[data-b=ext]') || $('#toolbar'), { ...e, id: ext, popup: a.popup, press: false }); else if (POP?.addon === ext) closePops();
+  },
   popsize(m) {
     const s = $('.pop .slot'), p = popped(), z = S.set.zoom; if (!s || m.w < 40) return; // the blank page left by the previous one
     SIZE[POP.addon] = [m.w, m.h]; s.style.width = m.w / z + 'px'; s.style.height = Math.min(m.h / z, innerHeight - 140) + 'px'; p.style.left = Math.max(12, Math.min(innerWidth - p.offsetWidth - 12, p.offsetLeft)) + 'px';
@@ -726,13 +769,17 @@ const ON = {
   },
   dl(m) { const fresh = !S.dls.has(m.id), was = S.dls.get(m.id); S.dls.set(m.id, m); if (fresh && !m.done && m.name) toast(T`Downloading: ${m.name}`); if (m.done && !was?.done) toast(T`Done: ${m.name}`); const b = $('[data-b=dl]'); if (b) { const busy = [...S.dls.values()].some(d => !d.done && !d.dead); b.replaceChildren(icon('dl'), busy ? h('span.badge') : ''); } refill('dl', dlKids); },
   toast(m) { toast(m.text); },
+  default(m) {
+    S.default = m.on; if (m.set) toast(m.error != null ? 'That did not work. You can choose Prizma in the settings of your system.' : S.windows ? 'Choose Prizma in the window that has opened' : 'Done ✓'); if (S.page === undefined || S.page === 'Appearance' || cur()?.kind === 'intro') redrawSettings(); defaultAsk();
+  },
   update(m) {
     if (m.error) { delete UP.pct; if (/^updat/.test(POP.kind)) closePops(); return toast(T`The update did not work: ${tr(m.error)}`); }
     if (m.ready) { UP.ready = true; return updateShow(); } UP.pct = Math.max(0, m.pct); const i = POP.kind === 'updating' && $('.pop .bar i'); if (i) i.style.width = UP.pct + '%';
   },
   friends(m) { friendsStart(m.data, true); },
   cast(m) { roomCast(m.d); },
+  hub(m) { hubHeard(m); },
   page(m) { const t = tabOf(m.id); if (!t || m.msg === 'save') return; t.editing = m.msg === 'opened'; drawOmni(); },
 };
 window.P = { on(m) { ON[m.t]?.(m); } };
-addEventListener('DOMContentLoaded', () => { const boot = setInterval(() => { if (window.native) { clearInterval(boot); send('ready'); } }, 4); }); // friends.js has to be there
+addEventListener('DOMContentLoaded', () => { const boot = setInterval(() => { if (window.native) { clearInterval(boot); send('ready'); } }, 4); }); // the other scripts have to be there

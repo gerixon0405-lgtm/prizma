@@ -347,6 +347,59 @@ pub use os::{destroy, moved, pointer};
 #[cfg(target_os = "linux")]
 pub use os::{keys, name, no_core_dump, on_click, under_pointer, watch};
 
+/// What a default browser opens; pictures and the like stay with the programs made for them.
+#[cfg(target_os = "linux")]
+const PAGES: [&str; 4] = ["text/html", "application/xhtml+xml", "x-scheme-handler/http", "x-scheme-handler/https"];
+
+#[cfg(target_os = "linux")]
+fn ask(program: &str, args: &[&str]) -> std::io::Result<String> {
+    let o = std::process::Command::new(program).args(args).output()?;
+    if o.status.success() { Ok(String::from_utf8_lossy(&o.stdout).trim().into()) } else { Err(std::io::Error::other(String::from_utf8_lossy(&o.stderr).to_string())) }
+}
+
+/// Whether links from other programs come here. It waits for other programs, so not for the main thread.
+#[cfg(target_os = "linux")]
+pub fn is_default() -> bool {
+    ask("xdg-mime", &["query", "default", "x-scheme-handler/https"]).is_ok_and(|b| b == "prizma.desktop")
+}
+/// On Linux it can be set; `pdf` is about the PDF files alone.
+#[cfg(target_os = "linux")]
+pub fn make_default(pdf: bool) -> std::io::Result<()> {
+    if pdf {
+        return ask("xdg-mime", &["default", "prizma.desktop", "application/pdf"]).map(|_| ());
+    }
+    let _ = ask("xdg-settings", &["set", "default-web-browser", "prizma.desktop"]); // some desktops keep it in a place of their own too
+    ask("xdg-mime", &[&["default", "prizma.desktop"], &PAGES[..]].concat())?;
+    if is_default() { Ok(()) } else { Err(std::io::Error::other("the desktop kept the other browser")) }
+}
+
+#[cfg(windows)]
+pub fn is_default() -> bool {
+    use windows_sys::{Win32::System::Registry::*, core::w};
+    let (mut id, mut size) = ([0u16; 64], 128u32);
+    let r = unsafe { RegGetValueW(HKEY_CURRENT_USER, w!(r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice"), w!("ProgId"), RRF_RT_REG_SZ, std::ptr::null_mut(), id.as_mut_ptr().cast(), &mut size) };
+    r == 0 && String::from_utf16_lossy(&id).trim_end_matches('\0') == "PrizmaHTML"
+}
+/// Windows lets only the user choose: this opens the page of its settings with Prizma on it.
+#[cfg(windows)]
+pub fn make_default(_pdf: bool) -> std::io::Result<()> {
+    std::process::Command::new("explorer").arg("ms-settings:defaultapps?registeredAppUser=Prizma").spawn().map(|_| ())
+}
+
+/// Something has come for somebody who is in another program: the desktop's own notification, or on Windows the button of the window that flashes.
+#[cfg(target_os = "linux")]
+pub fn news(_: Handle, title: &str, body: &str) {
+    let plain = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;"); // the body may hold tags
+    if let Ok(mut c) = std::process::Command::new("notify-send").args(["-a", "Prizma", "-i", "prizma", "--", title, &plain(body)]).spawn() {
+        std::thread::spawn(move || c.wait());
+    }
+}
+#[cfg(windows)]
+pub fn news(win: Handle, _title: &str, _body: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    unsafe { FlashWindowEx(&FLASHWINFO { cbSize: size_of::<FLASHWINFO>() as u32, hwnd: win.0.cast(), dwFlags: FLASHW_ALL | FLASHW_TIMERNOFG, uCount: 0, dwTimeout: 0 }) };
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

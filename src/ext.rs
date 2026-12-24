@@ -1,12 +1,16 @@
-//! Turns a Firefox .xpi (or a .crx/.zip) into an unpacked extension Chromium can load.
+//! Turns a Firefox .xpi or a Chrome .crx/.zip into an unpacked extension that works in Prizma.
 use crate::lang::{self, tr1};
+use base64::{Engine, prelude::BASE64_STANDARD as STANDARD};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::{fs, io::Cursor, path::{Path, PathBuf}};
 
-const SHIM: &str = include_str!("../ui/ff-shim.js");
-/// Written next to the manifest: the page Prizma keeps open as the add-on's background, as Firefox does.
+const SHIM: &str = include_str!("../ui/ext-shim.js");
+const FF_SHIM: &str = include_str!("../ui/ff-shim.js");
+/// Written next to the manifest: where the add-on is from, and the page Prizma keeps open as its background, as Firefox does.
 const BG_FILE: &str = "prizma.json";
+/// Add-ons converted by an older version are fetched again. Raise it with every change of the conversion or of the shims.
+const VERSION: u32 = 1;
 /// Folders converted by version 0.1 (the first one), whose background could not work: they need a fresh install.
 pub fn outdated(root: &Path) -> Vec<String> {
     let dirs = std::fs::read_dir(root).into_iter().flatten().flatten().map(|e| e.path());
@@ -24,51 +28,239 @@ pub struct Background {
 }
 
 pub fn background(dir: &Path) -> Option<Background> {
-    let v: Value = serde_json::from_slice(&fs::read(dir.join(BG_FILE)).ok()?).ok()?;
+    let v = about(dir);
     let id = unpacked_id(dir);
     Some(Background { url: format!("chrome-extension://{id}/{}#prizma-bg", v["page"].as_str()?), id, dir: dir.into(), blocks: dir.join(BLOCKS_FILE).exists() })
 }
 
-/// Chromium derives the id of an unpacked extension from its folder.
+fn about(dir: &Path) -> Value {
+    fs::read(dir.join(BG_FILE)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+/// What the interface needs to ask for a newer version of an add-on: its store, its id there and its version. One converted before
+/// 1.5 knows neither (all were from Firefox): then the name of its folder tells which it is.
+pub fn origin(dir: &Path) -> Value {
+    let v = about(dir);
+    let old = v["v"].is_null() && dir.join("prizma_shim.js").exists();
+    json!({ "from": if old { json!("firefox") } else { v["from"].clone() }, "ref": v["id"], "version": v["version"], "stale": v["v"] != VERSION, "folder": dir.file_name().and_then(|n| n.to_str()) })
+}
+
+/// Chromium derives the id of an extension from its key, or from its folder if it has none.
 pub fn unpacked_id(dir: &Path) -> String {
+    let m: Value = fs::read(dir.join("manifest.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    if let Some(key) = m["key"].as_str().and_then(decode) {
+        return id_of(&key);
+    }
     #[cfg(windows)]
     let bytes: Vec<u8> = { use std::os::windows::ffi::OsStrExt; dir.as_os_str().encode_wide().flat_map(u16::to_le_bytes).collect() };
     #[cfg(not(windows))]
     let bytes = dir.as_os_str().as_encoded_bytes().to_vec();
-    Sha256::digest(bytes).iter().take(16).flat_map(|b| [b >> 4, b & 15]).map(|n| (b'a' + n) as char).collect()
+    id_of(&bytes)
+}
+
+pub fn decode(base64: &str) -> Option<Vec<u8>> {
+    STANDARD.decode(base64.split_whitespace().collect::<String>()).ok()
+}
+
+fn id_of(key: &[u8]) -> String {
+    Sha256::digest(key).iter().take(16).flat_map(|b| [b >> 4, b & 15]).map(|n| (b'a' + n) as char).collect()
+}
+
+/// The fields of a protobuf message that hold bytes, by their number; None if it is damaged.
+fn fields(mut b: &[u8]) -> Option<Vec<(u64, &[u8])>> {
+    fn int(b: &mut &[u8]) -> Option<u64> {
+        let mut n = 0;
+        for i in 0..10 {
+            let (first, rest) = b.split_first()?;
+            *b = rest;
+            n |= u64::from(first & 127).checked_shl(7 * i)?;
+            if first & 128 == 0 { return Some(n) }
+        }
+        None
+    }
+    let mut out = vec![];
+    while !b.is_empty() {
+        let tag = int(&mut b)?;
+        let len = int(&mut b)? as usize;
+        if tag & 7 != 2 { continue } // a number: that was it
+        out.push((tag >> 3, b.get(..len)?));
+        b = &b[len..];
+    }
+    Some(out)
+}
+
+/// The developer's key from the head of a .crx file: the one its own id was made of, not the store's.
+fn crx_key(head: &[u8]) -> Option<Vec<u8>> {
+    let all = fields(head)?;
+    let signed = fields(all.iter().find(|f| f.0 == 10000)?.1)?;
+    let id = signed.iter().find(|f| f.0 == 1)?.1;
+    let keys = all.iter().filter(|f| f.0 == 2 || f.0 == 3).filter_map(|f| Some(fields(f.1)?.iter().find(|f| f.0 == 1)?.1.to_vec()));
+    keys.into_iter().find(|k| id.len() == 16 && Sha256::digest(k).starts_with(id))
 }
 
 pub fn prepare(archive: &Path, root: &Path) -> Result<Value, String> {
     let err = |e: &dyn std::fmt::Display| tr1("It could not be unpacked: {0}", e);
     let mut bytes = fs::read(archive).map_err(|e| err(&e))?;
+    let mut key = None;
     if bytes.starts_with(b"Cr24") && bytes.len() > 12 {
         let skip = 12 + u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
-        bytes = bytes.get(skip..).ok_or("Damaged .crx file")?.to_vec();
+        key = crx_key(bytes.get(12..skip).ok_or("Damaged .crx file")?);
+        bytes = bytes[skip..].to_vec();
     }
     let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| err(&e))?;
     let tmp = root.join("tmp");
     let _ = fs::remove_dir_all(&tmp);
     zip.extract(&tmp).map_err(|e| err(&e))?; // extract() refuses paths outside tmp
+    finish(&tmp, root, key)
+}
 
+/// The same for an extension that Chromium has unpacked itself, straight from its store.
+pub fn take_over(from: &Path, root: &Path) -> Result<Value, String> {
+    fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
+        fs::create_dir_all(to)?;
+        for e in fs::read_dir(from)?.flatten().filter(|e| e.file_name() != "_metadata") {
+            let to = to.join(e.file_name());
+            if e.file_type()?.is_dir() { copy(&e.path(), &to)? } else { fs::copy(e.path(), to).map(|_| ())? }
+        }
+        Ok(())
+    }
+    let tmp = root.join("tmp");
+    let _ = fs::remove_dir_all(&tmp);
+    copy(from, &tmp).map_err(|e| e.to_string())?;
+    finish(&tmp, root, None)
+}
+
+fn finish(tmp: &Path, root: &Path, key: Option<Vec<u8>>) -> Result<Value, String> {
+    let err = |e: &dyn std::fmt::Display| tr1("It could not be unpacked: {0}", e);
     let text = fs::read_to_string(tmp.join("manifest.json")).map_err(|_| "There is no manifest.json in it")?;
     let mut m = parse_manifest(&text)?;
-    let id = gecko_id(&m).unwrap_or_else(|| m["name"].as_str().unwrap_or("ext").into());
-    let from_firefox = gecko_id(&m).is_some() || m["manifest_version"] == 2;
-    let mut notes = vec![];
-    if from_firefox {
-        let was: Map<String, Value> = ["manifest_version", "browser_action", "page_action", "permissions", "background", "content_security_policy"].iter().filter_map(|k| Some((k.to_string(), m.get(*k)?.clone()))).collect();
-        notes = convert(&mut m, &tmp);
-        fs::write(tmp.join("prizma_shim.js"), SHIM.replacen("/*WAS*/ {}", &Value::Object(was).to_string(), 1)).map_err(|e| err(&e))?;
-        shim_html(&tmp);
+    if let Some(k) = key {
+        m["key"] = json!(STANDARD.encode(k));
     }
-    fs::write(tmp.join("manifest.json"), serde_json::to_vec_pretty(&m).unwrap()).map_err(|e| err(&e))?;
+    let version = m["version"].clone();
+    // some have a Firefox id in the Chrome copy too: the key tells which store this one is from
+    let (from, id) = match (m["key"].is_string(), gecko_id(&m)) {
+        (true, _) => (Some("chrome"), None),
+        (_, Some(id)) => (Some("firefox"), Some(id)),
+        _ => (None, m["name"].as_str().map(String::from)),
+    };
+    let mut notes = vec![];
+    let mut shim = SHIM.to_string();
+    if from == Some("firefox") || m["manifest_version"] == 2 {
+        let was: Map<String, Value> = ["manifest_version", "browser_action", "page_action", "sidebar_action", "permissions", "background", "content_security_policy", "web_accessible_resources"].iter().filter_map(|k| Some((k.to_string(), m.get(*k)?.clone()))).collect();
+        notes = convert(&mut m, tmp);
+        shim += &FF_SHIM.replacen("/*WAS*/ {}", &Value::Object(was).to_string(), 1);
+    }
+    plain_texts(tmp);
+    adapt(&mut m, tmp);
+    let write = |name: &str, text: String| fs::write(tmp.join(name), text).map_err(|e| err(&e));
+    write("prizma_shim.js", shim)?;
+    write("prizma.html", "<!doctype html><html><head></head></html>".into())?;
+    shim_html(tmp);
+    write("manifest.json", m.to_string())?;
 
-    let slug: String = id.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
-    let dir = root.join(slug);
-    let _ = fs::remove_dir_all(&dir);
-    fs::rename(&tmp, &dir).map_err(|e| err(&e))?;
+    let id = id.unwrap_or_else(|| unpacked_id(tmp));
+    let dir = root.join(id.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect::<String>());
     let perms: Vec<&Value> = ["permissions", "host_permissions"].iter().filter_map(|k| m[*k].as_array()).flatten().collect();
-    Ok(json!({ "dir": dir, "name": localized(&dir, &m), "version": m["version"], "perms": perms, "notes": notes }))
+    let more = perms.iter().any(|p| !about(&dir)["perms"].as_array().is_some_and(|h| h.contains(p)));
+    let mut about = about(tmp);
+    if !about.is_object() { about = json!({}) } // it has no background page
+    about.as_object_mut().into_iter().for_each(|a| a.extend([("from", json!(from)), ("id", json!(id)), ("version", version.clone()), ("perms", json!(perms)), ("v", json!(VERSION))].map(|(k, v)| (k.to_string(), v))));
+    write(BG_FILE, about.to_string())?;
+    let _ = fs::remove_dir_all(&dir);
+    fs::rename(tmp, &dir).map_err(|e| err(&e))?;
+    Ok(json!({ "dir": dir, "name": localized(&dir, &m), "version": version, "perms": perms, "notes": notes, "more": more }))
+}
+
+/// What every add-on needs in Prizma, wherever it is from: the shim first in its worker and a key of its own, see `ext_click` in lib.rs.
+fn adapt(m: &mut Value, dir: &Path) {
+    let Some(o) = m.as_object_mut() else { return };
+    if let Some(Value::Object(c)) = Some(o.entry("commands").or_insert(json!({}))) {
+        c.insert("prizma-click".into(), json!({ "description": "Prizma" }));
+        if let Some(v) = c.remove("_execute_action") { // Chromium would press a button that is not there
+            c.shift_insert(0, "prizma-action".into(), json!({ "description": "Open", "suggested_key": v["suggested_key"] }));
+        }
+        // it refuses the whole add-on for a key it does not like, or for more than four
+        let mut left = 4;
+        for v in c.values_mut().filter_map(Value::as_object_mut) {
+            let mut key = v.remove("suggested_key").filter(|_| left > 0).unwrap_or_default();
+            if key.is_string() { key = json!({ "default": key }) }
+            let Some(k) = key.as_object_mut() else { continue };
+            k.retain(|_, k| k.as_str().is_some_and(good_key));
+            if !k.is_empty() {
+                left -= 1;
+                v.insert("suggested_key".into(), key);
+            }
+        }
+    }
+    // the shim asks the browser something, which a strict policy would not let it
+    if let Some(p) = o.get_mut("content_security_policy").and_then(|p| p.get_mut("extension_pages")) && let Some(old) = p.as_str() {
+        let part = |name: &str| old.split(';').map(str::trim).find_map(|d| d.strip_prefix(name).filter(|r| r.starts_with(' ')));
+        if part("connect-src").is_some() {
+            *p = json!(old.replacen("connect-src", "connect-src prizma-ext:", 1));
+        } else if let Some(all) = part("default-src") {
+            *p = json!(format!("{}; connect-src prizma-ext:{all}", old.trim_end_matches([';', ' '])));
+        }
+    }
+    let bg = &mut o.entry("background").or_insert(json!({}))["service_worker"];
+    if let Some(sw) = bg.as_str().map(|s| s.trim_start_matches(['.', '/']).to_string()) {
+        // next to the real one, which looks for its other files from there
+        let (path, name) = sw.rsplit_once('/').map_or((String::new(), sw.as_str()), |(p, n)| (format!("{p}/"), n));
+        *bg = json!(format!("{path}prizma_sw.js"));
+        let name = json!(format!("./{name}"));
+        let module = o["background"]["type"] == "module";
+        let _ = fs::write(dir.join(format!("{path}prizma_sw.js")), if module { format!("import '/prizma_shim.js';\nimport {name};\n") } else { format!("importScripts('/prizma_shim.js', {name});\n") });
+    } else {
+        o.remove("background");
+    }
+}
+
+/// Whether Chromium takes this for a shortcut. Firefox knows more of them: F keys, and Ctrl+Alt.
+fn good_key(k: &str) -> bool {
+    let mut parts: Vec<&str> = k.split('+').map(str::trim).collect();
+    let key = parts.pop().unwrap_or("");
+    if key.starts_with("Media") {
+        return parts.is_empty();
+    }
+    let one = key.len() == 1 && key.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit());
+    (one || ["Comma", "Period", "Home", "End", "PageUp", "PageDown", "Space", "Insert", "Delete", "Up", "Down", "Left", "Right"].contains(&key))
+        && matches!(parts[..], ["Ctrl" | "Alt" | "Command" | "MacCtrl"] | ["Ctrl" | "Alt" | "Command" | "MacCtrl", "Shift"] | ["Shift", "Ctrl" | "Alt" | "Command" | "MacCtrl"])
+}
+
+/// Chromium refuses names of texts with a sign like "-" in them (the shim's getMessage looks for them the same way), and texts with a `$variable$` nobody has explained.
+fn plain_texts(dir: &Path) {
+    let plain = |k: &str| k.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '@' { c } else { '_' }).collect::<String>();
+    for l in fs::read_dir(dir.join("_locales")).into_iter().flatten().flatten().map(|l| l.path().join("messages.json")) {
+        let Some(Value::Object(m)) = fs::read_to_string(&l).ok().and_then(|t| parse_manifest(&t).ok()) else { continue };
+        let new: Map<String, Value> = m.iter().map(|(k, v)| {
+            let (mut v, known) = (v.clone(), v["placeholders"].as_object().into_iter().flat_map(Map::keys).map(|k| k.to_lowercase()).collect::<Vec<_>>());
+            if let Some(t) = v["message"].as_str().map(|t| known_only(t, &known)) {
+                v["message"] = json!(t);
+            }
+            (plain(k), v)
+        }).collect();
+        if new != m {
+            let _ = fs::write(&l, Value::Object(new).to_string());
+        }
+    }
+}
+
+/// Takes the signs off every `$variable$` that is not `known`.
+fn known_only(text: &str, known: &[String]) -> String {
+    let parts: Vec<&str> = text.split('$').collect();
+    let (mut out, mut i) = (parts[0].to_string(), 1);
+    while i < parts.len() {
+        let name = parts[i];
+        if i + 1 < parts.len() && !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '@') {
+            let sign = if known.contains(&name.to_lowercase()) { "$" } else { "" };
+            out += &format!("{sign}{name}{sign}{}", parts[i + 1]);
+            i += 2;
+        } else {
+            out += &format!("${name}");
+            i += 1;
+        }
+    }
+    if out == text { out } else { known_only(&out, known) } // "$$name$$" becomes "$name$" first
 }
 
 /// Firefox allows a BOM and `//` comment lines in the manifest.
@@ -113,12 +305,8 @@ fn convert(m: &mut Value, dir: &Path) -> Vec<&'static str> {
     o.insert("version".into(), json!(ver.join(".")));
 
     let mut action = ["browser_action", "action", "page_action"].iter().find_map(|k| o.remove(*k));
-    if let Some(side) = o.remove("sidebar_action") {
-        notes.push("Its sidebar opens when you click the add-on’s icon.");
-        let a = action.get_or_insert(json!({}));
-        if a["default_popup"].is_null() {
-            a["default_popup"] = side["default_panel"].clone();
-        }
+    if o.remove("sidebar_action").is_some() {
+        action.get_or_insert(json!({}));
     }
     o.remove("page_action");
     if let Some(Value::Object(mut a)) = action {
@@ -131,7 +319,7 @@ fn convert(m: &mut Value, dir: &Path) -> Vec<&'static str> {
     if let Some(c) = o.get_mut("commands").and_then(Value::as_object_mut) {
         for old in ["_execute_browser_action", "_execute_page_action", "_execute_sidebar_action"] {
             if let Some(v) = c.remove(old) {
-                c.insert("_execute_action".into(), v);
+                c.entry("_execute_action").or_insert(v);
             }
         }
     }
@@ -232,6 +420,30 @@ fn shim_html(dir: &Path) {
 mod tests {
     use super::*;
     #[test]
+    fn remembers_the_store() {
+        let root = std::env::temp_dir().join(format!("prizma-store-{}", std::process::id()));
+        for (extra, from) in [(r#""key": "AAAA""#, json!("chrome")), (r#""browser_specific_settings": { "gecko": { "id": "a@b" } }"#, json!("firefox")), (r#""x": 1"#, json!(null))] {
+            let tmp = root.join("tmp");
+            fs::create_dir_all(&tmp).unwrap();
+            fs::write(tmp.join("manifest.json"), format!(r#"{{ "manifest_version": 3, "name": "n", "version": "1.2", {extra} }}"#)).unwrap();
+            let o = origin(Path::new(finish(&tmp, &root, None).unwrap()["dir"].as_str().unwrap()));
+            assert_eq!((&o["from"], &o["version"], &o["stale"]), (&from, &json!("1.2"), &json!(false)));
+        }
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn variables() {
+        assert_eq!(known_only("$A$ costs $5, $b$c$A$, $$d$$ $$1", &["a".into()]), "$A$ costs $5, bc$A$, d $$1");
+    }
+
+    #[test]
+    fn keys() {
+        assert!(["Ctrl+Shift+Y", "Alt+1", "Ctrl+Comma", "MediaStop"].into_iter().all(good_key));
+        assert!(!["Ctrl+Alt+S", "F2", "Shift+A", "Ctrl+a", ""].into_iter().any(good_key));
+    }
+
+    #[test]
     fn converts_mv2() {
         let dir = std::env::temp_dir().join(format!("prizma-test-{}", std::process::id()));
         fs::create_dir_all(dir.join("bg")).unwrap();
@@ -250,6 +462,8 @@ mod tests {
         assert_eq!(m["content_scripts"][0]["js"], json!(["prizma_shim.js", "c.js"]));
         assert_eq!(m["web_accessible_resources"][0]["resources"], json!(["w.png"]));
         assert!(notes.is_empty() && m.get("background").is_none());
+        adapt(&mut m, &dir);
+        assert!(m.get("background").is_none() && m["commands"]["prizma-click"].is_object());
         let bg = background(&dir).unwrap();
         assert!(!bg.blocks && bg.url == format!("chrome-extension://{}/bg/page.html#prizma-bg", bg.id));
         let mut m = json!({ "manifest_version": 3, "name": "y", "version": "1", "background": { "scripts": ["./a.js", "b.js"], "type": "module" } });
@@ -257,6 +471,28 @@ mod tests {
         assert!(fs::read_to_string(dir.join("prizma_bg.html")).unwrap().contains("<script type=\"module\" src=\"/a.js\"></script>\n<script type=\"module\" src=\"/b.js\">"));
         assert_eq!(unpacked_id(Path::new("/tmp/x")).len(), 32);
         assert!(m.get("applications").is_none());
+        // a worker of a Chrome extension keeps its folder, and an extension its id
+        let mut m = json!({ "manifest_version": 3, "name": "z", "version": "1", "background": { "service_worker": "/bg/w.js" }, "content_security_policy": { "extension_pages": "script-src 'self'; default-src https:;" }, "commands": { "_execute_action": { "suggested_key": { "default": "Alt+K" } } } });
+        adapt(&mut m, &dir);
+        assert_eq!(m["background"]["service_worker"], "bg/prizma_sw.js");
+        assert_eq!(m["content_security_policy"]["extension_pages"], "script-src 'self'; default-src https:; connect-src prizma-ext: https:");
+        assert_eq!(fs::read_to_string(dir.join("bg/prizma_sw.js")).unwrap(), "importScripts('/prizma_shim.js', \"./w.js\");\n");
+        assert_eq!(m["commands"]["prizma-action"]["suggested_key"]["default"], "Alt+K");
+        let key = b"the key of the developer".to_vec();
+        let field = |n: u32, b: &[u8]| { let mut o = vec![]; let mut t = n << 3 | 2; while t > 127 { o.push(t as u8 | 128); t >>= 7 } o.extend([t as u8, b.len() as u8]); o.extend(b); o };
+        let head = [field(2, &field(1, b"the key of the store")), field(2, &field(1, &key)), field(10000, &field(1, &Sha256::digest(&key)[..16]))].concat();
+        assert_eq!(crx_key(&head), Some(key));
+        assert_eq!(crx_key(&head[..head.len() - 3]), None);
         fs::remove_dir_all(dir).unwrap();
+    }
+    /// Converts what is in one folder into another, to try real add-ons: PACK=from:to cargo test pack -- --ignored
+    #[test]
+    #[ignore]
+    fn pack() {
+        let all = std::env::var("PACK").unwrap();
+        let (from, to) = all.split_once(':').unwrap();
+        for e in fs::read_dir(from).unwrap().flatten() {
+            println!("{} {}", e.file_name().display(), prepare(&e.path(), Path::new(to)).map_or_else(|e| e, |v| v["dir"].to_string()));
+        }
     }
 }

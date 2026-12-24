@@ -40,7 +40,7 @@ function dial(r) {
       const kind = buf[0] >> 4, b = buf.slice(i, i + n); buf = buf.slice(i + n);
       if (kind === 2) {
         if (b[1]) return ws.close(); r.up = true; r.wait = 2e3; for (const t of topics.keys()) subscribe(r, t);
-        ping = setInterval(() => Date.now() - heardAt > 1e5 ? ws.close() : ws.send(packet(0xc0, [])), 45e3); greet();
+        ping = setInterval(() => Date.now() - heardAt > 1e5 ? ws.close() : ws.send(packet(0xc0, [])), 45e3); greet(); mailAgain(r);
       } else if (kind === 3) { const l = b[0] << 8 | b[1], t = dec.decode(b.slice(2, 2 + l)); (topics.get(t) || topics.get(t.replace(/[^/]+$/, '+')))?.(b.slice(2 + l)); }
     }
   };
@@ -49,7 +49,7 @@ function dial(r) {
 const subscribe = (r, t) => r.up && r.ws.send(packet(0x82, cat([0, 1], str(t), [0])));
 const listen = (t, f) => { topics.set(t, f); relays.forEach(r => subscribe(r, t)); };
 const unlisten = t => { topics.delete(t); relays.forEach(r => r.up && r.ws.send(packet(0xa2, cat([0, 2], str(t))))); };
-const publish = (t, b, keep) => relays.forEach(r => r.up && r.ws.send(packet(keep ? 0x31 : 0x30, cat(str(t), b))));
+const publish = (t, b, keep, to = relays) => to.forEach(r => r.up && r.ws.send(packet(keep ? 0x31 : 0x30, cat(str(t), b))));
 addEventListener('online', () => relays.forEach(r => { r.wait = 2e3; dial(r); }));
 
 // ---------------------------------------------------------------- what may leave this computer
@@ -83,8 +83,8 @@ function friendsStart(saved, steal) {
   navigator.locks.request('friends', steal ? { steal: true } : { ifAvailable: true }, async lock => {
     if (!lock) return friendsWait();
     F = { list: [], deny: [], skip: SKIP, ...saved }; me = { pub: F.key.x, priv: await subtle.importKey('jwk', F.key, X, false, ['deriveBits']) };
-    yielded = false; online = true; for (const f of F.list) await link(f); listen(await inbox(me.pub) + '/+', gotAsk); relays.forEach(dial); friendsDraw(); return new Promise(() => {});
-  }).catch(() => { leave(); online = false; relays.forEach(r => { clearTimeout(r.timer); r.ws?.close(); }); links.clear(); topics.clear(); asks.clear(); F = me = null; friendsWait(); friendsDraw(); });
+    yielded = false; online = true; for (const f of F.list) await link(f); listen(await inbox(me.pub) + '/+', gotAsk); await chatStart(); relays.forEach(dial); friendsDraw(); return new Promise(() => {});
+  }).catch(e => { if (e.name !== 'AbortError') console.error(e); leave(); chatStop(); online = false; relays.forEach(r => { clearTimeout(r.timer); r.ws?.close(); }); links.clear(); topics.clear(); asks.clear(); F = me = null; friendsWait(); friendsDraw(); });
 }
 /** Another window has the list: take it over when that one closes. */
 function friendsWait() { yielded = true; navigator.locks.request('friends', () => send('friends')); }
@@ -113,13 +113,14 @@ async function gotAsk(b) {
     if (F.deny.includes(o.pub) || asks.has(o.pub)) return; asks.set(o.pub, who(c)); toast(T`${who(c).name} wants to be your friend 👋`); friendsDraw();
   } catch { /* not a real request */ }
 }
-function agreed(L) { L.f.ok = true; saveFriends(); clearAsk(L); toast(T`${L.f.name} is now your friend 🎉`); share(L, true); }
+function agreed(L) { L.f.ok = true; saveFriends(); chatBoxes(); clearAsk(L); toast(T`${L.f.name} is now your friend 🎉`); share(L, true); }
 async function heard(L, b) {
   const m = await unseal(L.rx.key, b); if (!m || links.get(L.f.pub) !== L || !fresh(L.win, m.n)) return; L.f.n = L.win.max;
   if (m.t === 'bye') { drop(L); return toast(T`${L.f.name} removed you from their friends`); }
   if (m.name) Object.assign(L.f, who(m)); if (!L.f.ok) agreed(L);
   if (m.t === 'st') { if (!isOn(L)) share(L, true); L.at = Date.now(); const url = webUrl(m.url); L.st = { site: text(m.site, 80), title: url && text(m.title, 120), url }; }
   if (m.t === 'off') L.at = 0;
+  if (m.t === 'call') callHeard(L, m);
   if (m.t === 'inv' && /^PZR-[\w-]{22}$/.test(m.room) && R?.code !== m.room) { invites.set(L.f.pub, m.room); toast(T`${L.f.name} invites you to browse together 🍿`); if (!popped()) askJoin(L); }
   saveFriends(); friendsDraw();
 }
@@ -132,11 +133,11 @@ const shareAll = force => { if (F) for (const L of links.values()) share(L, forc
 const activity = debounce(shareAll, 2500);
 const greet = debounce(() => { if (!F) return; for (const L of links.values()) L.f.ok ? (L.sent = '', share(L, true)) : sendAsk(L); if (R) cast({ t: 'hi', ...card() }); }, 600);
 setInterval(() => { shareAll(true); friendsDraw(); }, 45e3);
-addEventListener('pagehide', () => { if (F) { for (const L of links.values()) if (L.sent) post(L, { t: 'off' }); leave(); } });
-function drop(L) { links.delete(L.f.pub); unlisten(L.rx.topic); F.list = F.list.filter(f => f !== L.f); invites.delete(L.f.pub); saveFriends(); friendsDraw(); }
+addEventListener('pagehide', () => { callEnd(''); if (F) { for (const L of links.values()) if (L.sent) post(L, { t: 'off' }); leave(); } });
+function drop(L) { links.delete(L.f.pub); unlisten(L.rx.topic); F.list = F.list.filter(f => f !== L.f); invites.delete(L.f.pub); saveFriends(); chatBoxes(); if (C.at === L.f.pub) C.at = ''; friendsDraw(); }
 async function befriend(pub, info, ok) {
   F.deny = F.deny.filter(p => p !== pub); asks.delete(pub); const f = { pub, ...info, ok }; F.list.push(f); saveFriends(); const L = await link(f);
-  if (ok) { post(L, { t: 'acc', ...card() }); share(L, true); } else { sendAsk(L); toast('Request sent. It arrives even if they are not at their computer now.'); } friendsDraw();
+  if (ok) { chatBoxes(); post(L, { t: 'acc', ...card() }); share(L, true); } else { sendAsk(L); toast('Request sent. It arrives even if they are not at their computer now.'); } friendsDraw();
 }
 async function addFriend(code) {
   if (!F) return toast('Turn on friends in the toolbar first 👥'); const pub = await readCode(code);
@@ -156,7 +157,7 @@ const field = (ph, f, value = '') => { const i = h('input.field', { placeholder:
 const friendRow = L => h('button.row.friend' + (isOn(L) ? '.here' : ''), { title: L.st.url || '', onclick: e => friendMenu(L, e) }, avatarOf(L.f), h('div', null, raw(L.f.name), h('small', null, status(L))));
 function friendMenu(L, e) {
   const u = isOn(L) && L.st.url, at = e.currentTarget.getBoundingClientRect(), spot = new MouseEvent('click', { clientX: at.x + at.width / 2, clientY: at.y });
-  pop(spot, [h('h3', null, `${L.f.emoji} ${L.f.name}`), u ? item('Open what they are looking at', 'eye', () => newTab(u)) : null, L.f.ok ? item('Invite to browse together', 'friends', () => invite(L)) : null, item('What do they see of me?', 'eye', () => askShare(L.f.name, L.f.share, v => { L.f.share = v; saveFriends(); L.sent = ''; share(L, true); }), LEVELS[L.f.share][0]),
+  pop(spot, [h('h3', null, `${L.f.emoji} ${L.f.name}`), u ? item('Open what they are looking at', 'eye', () => newTab(u)) : null, ...(L.f.ok ? [item('Write a message', 'chat', () => chatOpen(L.f.pub)), item('Voice call', 'phone', () => ring(L, false)), item('Video call', 'cam', () => ring(L, true)), item('Invite to browse together', 'friends', () => invite(L))] : []), item('What do they see of me?', 'eye', () => askShare(L.f.name, L.f.share, v => { L.f.share = v; saveFriends(); L.sent = ''; share(L, true); }), LEVELS[L.f.share][0]),
     h('hr'), item(L.f.ok ? 'Remove friend' : 'Withdraw request', 'stop', () => { clearAsk(L); post(L, { t: 'bye' }); F.deny.push(L.f.pub); drop(L); })], { kind: 'friend', width: 300 });
 }
 function friendsMenu(b) {
@@ -177,7 +178,7 @@ function friendsKids() {
 }
 function friendsDraw() {
   $('[data-b=friends]')?.replaceChildren(icon('friends'), asks.size + invites.size ? h('span.badge') : F && [...links.values()].some(isOn) ? h('span.badge.on') : '');
-  if (F && !popped()?.contains(document.activeElement)) refill('friends', friendsKids);
+  if (F && !popped()?.contains(document.activeElement)) refill('friends', friendsKids); chatDraw();
 }
 function friendsSettings() {
   if (!F) return h('p.dim', null, S.incognito ? 'There are no friends in private windows.' : 'You can turn it on with the 👥 button of the toolbar.');
@@ -258,12 +259,14 @@ function roomWait(n, ms) {
     cast({ t: 'want', to: r.by }); roomWait(n + 1, 12e3);
   }, ms);
 }
+/** Waits until a connection knows its own addresses, so that one message can carry them all. */
+const gathered = pc => new Promise(f => { const ok = () => pc.iceGatheringState === 'complete' && f(); pc.onicegatheringstatechange = ok; pc.onicecandidate = e => e.candidate?.type === 'srflx' && setTimeout(f, 200); setTimeout(f, 2500); ok(); });
 async function roomPicture(sdp) {
   const r = R; hang(); const pc = r.pc = new RTCPeerConnection(ICE), v = r.screen.video;
   pc.ontrack = e => { e.receiver.jitterBufferTarget = 0; const el = e.track.kind === 'audio' ? r.sound : v; el.srcObject = new MediaStream([e.track]); el.play().catch(() => {}); };
   pc.ondatachannel = e => { r.ch = e.channel; e.channel.onmessage = m => roomSeen(r, JSON.parse(m.data)); };
   pc.onconnectionstatechange = () => { if (R !== r || r.pc !== pc) return; const s = pc.connectionState; if (s === 'connected') { clearTimeout(r.again); r.screen.say(''); } else if (/failed|disconnected/.test(s)) { r.screen.say('Reconnecting…'); roomWait(1, s === 'failed' ? 0 : 6e3); } };
-  await pc.setRemoteDescription({ type: 'offer', sdp }); await pc.setLocalDescription(); await new Promise(f => { const ok = () => pc.iceGatheringState === 'complete' && f(); pc.onicegatheringstatechange = ok; pc.onicecandidate = e => e.candidate?.type === 'srflx' && setTimeout(f, 200); setTimeout(f, 2500); ok(); });
+  await pc.setRemoteDescription({ type: 'offer', sdp }); await pc.setLocalDescription(); await gathered(pc);
   if (r.pc === pc) { cast({ t: 'sig', to: r.by, sdp: pc.localDescription.sdp, v: r.v, by: r.by }); roomWait(2, 12e3); }
 }
 function roomSeen(r, d) {

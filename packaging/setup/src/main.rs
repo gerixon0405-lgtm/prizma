@@ -21,6 +21,11 @@ const MARK: &[u8; 8] = b"PRIZMA01";
 const UNINSTALL: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Prizma";
 const CLIENT: &str = r"Software\Clients\StartMenuInternet\Prizma";
 const CLASS: &str = r"Software\Classes\PrizmaHTML";
+/// The files the browser can show.
+const FILES: [&str; 21] = [".htm", ".html", ".shtml", ".xht", ".xhtml", ".mhtml", ".pdf", ".svg", ".webp", ".avif", ".png", ".jpg", ".jpeg", ".gif", ".xml", ".json", ".webm", ".mp4", ".mp3", ".ogg", ".txt"];
+fn open_with(ext: &str) -> String {
+    format!(r"Software\Classes\{ext}\OpenWithProgids")
+}
 
 fn folder(id: &windows::core::GUID) -> PathBuf {
     unsafe {
@@ -185,8 +190,9 @@ fn register(dir: &Path) -> Result<()> {
     for x in ["http", "https"] {
         set(&format!(r"{caps}\URLAssociations"), x, "PrizmaHTML")?;
     }
-    for x in [".htm", ".html", ".pdf", ".svg", ".webp"] {
+    for x in FILES {
         set(&format!(r"{caps}\FileAssociations"), x, "PrizmaHTML")?;
+        set(&open_with(x), "PrizmaHTML", "")?;
     }
     set(r"Software\RegisteredApplications", "Prizma", &caps)?;
     unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
@@ -212,6 +218,9 @@ fn uninstall(quiet: bool) -> io::Result<()> {
             let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(k));
         }
         let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, w!(r"Software\RegisteredApplications"), w!("Prizma"));
+        for x in FILES {
+            let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(open_with(x)), w!("PrizmaHTML"));
+        }
         SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None);
     }
     for f in fs::read_dir(&dir)?.flatten().filter(|f| f.file_name() != "eltavolitas.exe") {

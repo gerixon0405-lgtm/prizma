@@ -7,6 +7,7 @@
   const WAS = /*WAS*/ {}; // what the conversion in ext.rs changed in the manifest
   g.browser ??= g.chrome;
   g.window ??= g; // background scripts written for a page
+  if (g.location?.protocol === 'chrome-extension:') g.wrappedJSObject ??= g; // NoScript knows Firefox by it
   const c = g.chrome, isBg = g.location?.hash === '#prizma-bg' || g.location?.protocol === 'chrome-extension:' && g.sessionStorage?.prizmaBg === '1'; // kept over a reload
   if (isBg) { sessionStorage.prizmaBg = '1'; history.replaceState(null, '', location.pathname); }
   // Chromium has its own `browser` object next to `chrome`; some of their members are read-only
@@ -17,12 +18,49 @@
   /** Firefox's older calls also take a callback as their last argument. */
   const cb = f => (...a) => { const done = typeof a.at(-1) === 'function' ? a.pop() : null, r = f(...a); if (done) r.then(done, () => done()); return r; };
 
+  const esc = t => t.replace(/[.+?^${}()|[\]\\]/g, '\\$&');
+  const matcher = p => {
+    if (p === '<all_urls>') return /^(https?|wss?):/;
+    const [, sch, host, path] = p.match(/^([\w*-]+):\/\/([^/]*)(\/.*)$/) || []; if (!sch) return /$^/;
+    return new RegExp(`^${sch === '*' ? '(https?|wss?)' : sch}://${host === '*' ? '[^/]+' : host.startsWith('*.') ? '([^/]+\\.)?' + esc(host.slice(2)) : esc(host)}(:\\d+)?${esc(path).replace(/\*/g, '.*')}$`);
+  };
+
   // the add-on finds its manifest as its author wrote it, with the names translated by Chromium
-  swap('runtime.getManifest', get => () => { const m = get(), w = { ...WAS }; delete m.content_security_policy; for (const k of ['browser_action', 'page_action']) if (w[k]) { w[k] = { ...w[k], ...m.action }; delete m.action; } return { ...m, ...w }; });
+  swap('runtime.getManifest', get => () => { const m = get(), w = { ...WAS }; delete m.content_security_policy; delete m.web_accessible_resources; for (const k of ['browser_action', 'page_action']) if (w[k]) { w[k] = { ...w[k], ...m.action }; delete m.action; } if (w.background?.scripts) w.background = { ...w.background, page: 'prizma_bg.html' }; return { ...m, ...w }; }); // the page is what tells an add-on that it runs in the background
   set('browserAction', c.action);
   set('pageAction', c.action && { ...c.action, show: async () => {}, hide: async () => {} });
-  set('sidebarAction', { open: async () => {}, close: async () => {}, toggle: async () => {}, setPanel: async () => {}, setTitle: async () => {}, setIcon: async () => {}, isOpen: async () => false });
-  set('menus', c.contextMenus);
+  const Z = g.__prizma; let panel = WAS.sidebar_action?.default_panel; // the first part of this file, see ext-shim.js
+  const side = async () => panel && Z?.ask({ side: Z.own(panel) });
+  set('sidebarAction', { open: side, toggle: side, close: async () => Z?.ask({ side: '' }), setPanel: async o => { panel = o.panel ?? WAS.sidebar_action?.default_panel; }, getPanel: async () => panel && Z?.own(panel), setTitle: async () => {}, setIcon: async () => {}, isOpen: async () => false });
+  swap('runtime.getURL', get => (p = '') => get(p)); swap('i18n.getMessage', get => (k, ...a) => get(String(k).replace(/[^\w@]/g, '_'), ...a)); // see plain_texts in ext.rs
+  // Firefox takes a filter here, or one that is undefined
+  for (const o of both) for (const [ns, names] of [['tabs', ['onUpdated']], ['webNavigation', Object.keys(o.webNavigation || {}).filter(k => k.startsWith('on'))]]) for (const n of names) {
+    const e = o[ns]?.[n]; if (!e) continue; const add = e.addListener.bind(e), del = e.removeListener.bind(e), mine = new Map();
+    put(e, 'addListener', (f, x) => {
+      if (ns !== 'tabs') return x ? add(f, x) : add(f); x ||= {}; const urls = x.urls?.map(matcher);
+      const g = (id, d, t) => { if ((x.tabId ?? id) === id && (!urls || urls.some(u => u.test(t.url || ''))) && (!x.properties || Object.keys(d).some(k => x.properties.includes(k)))) f(id, d, ffTab(t)); }; mine.set(f, g); add(g);
+    });
+    put(e, 'removeListener', f => { del(mine.get(f) || f); mine.delete(f); });
+  }
+  // what Firefox alone has: remembered here, or answered the way it does when the user has turned it off
+  const quiet = () => ({ addListener() {}, removeListener() {}, hasListener: () => false }), keep = c.storage?.session, val = (kind, id, k) => `prizma:${kind}:${id}:${k}`;
+  if (c.contextMenus) set('menus', Object.assign(Object.create(c.contextMenus), { onShown: quiet(), onHidden: quiet(), refresh: async () => {}, overrideContext() {} }));
+  if (c.sessions && keep) for (const [kind, n] of [['w', 'Window'], ['t', 'Tab']]) {
+    set(`sessions.get${n}Value`, async (id, k) => (await keep.get(val(kind, id, k)))[val(kind, id, k)]); set(`sessions.set${n}Value`, (id, k, v) => keep.set({ [val(kind, id, k)]: v })); set(`sessions.remove${n}Value`, (id, k) => keep.remove(val(kind, id, k)));
+  }
+  if (WAS.permissions?.includes('contextualIdentities')) set('contextualIdentities', { query: async () => [], getSupportedColors: async () => [], getSupportedIcons: async () => [], get: async () => { throw new Error('No containers'); }, create: async () => { throw new Error('No containers'); }, update: async () => { throw new Error('No containers'); }, remove: async () => { throw new Error('No containers'); }, onCreated: quiet(), onUpdated: quiet(), onRemoved: quiet() });
+  if (WAS.permissions?.includes('browserSettings')) set('browserSettings', new Proxy({}, { get: () => ({ get: async () => ({ value: null, levelOfControl: 'not_controllable' }), set: async () => false, clear: async () => false, onChange: quiet() }) }));
+  set('theme', { getCurrent: async () => ({ colors: null, images: null, properties: null }), update: async () => {}, reset: async () => {}, onUpdated: quiet() });
+  for (const [k, v] of Object.entries({ hide: async () => [], show: async () => {}, warmup: async () => {}, moveInSuccession: async () => {}, toggleReaderMode: async () => {}, captureTab: (id, o) => c.tabs.captureVisibleTab(o || {}) })) set('tabs.' + k, v);
+  for (const [k, v] of Object.entries({ update: async () => {}, reset: async () => {}, openShortcutSettings: async () => c.tabs.create({ url: 'chrome://extensions/shortcuts' }) })) set('commands.' + k, v);
+  for (const k of ['contains', 'request']) swap('permissions.' + k, q => cb(p => q(p).catch(() => false))); // one that Chromium has never heard of
+  const store = 'firefox-default', ffTab = t => t && Object.assign(t, { cookieStoreId: store, hidden: false, isArticle: false, isInReaderMode: false, successorTabId: -1 });
+  swap('tabs.query', q => cb(async ({ cookieStoreId, hidden, attention, screen, camera, microphone, ...o } = {}) => hidden || attention || screen || camera || microphone || [].concat(cookieStoreId ?? store).every(s => s !== store) ? [] : (await q(o)).map(ffTab)));
+  for (const k of ['get', 'getCurrent']) swap('tabs.' + k, q => cb(async (...a) => ffTab(await q(...a))));
+  swap('tabs.update', q => cb((...a) => { const o = a.at(-1); return q(...a.slice(0, -1), Object.fromEntries(Object.entries(o || {}).filter(([k]) => !['loadReplace', 'successorTabId'].includes(k)))); }));
+  swap('windows.update', q => cb((id, { titlePreface, ...o }) => Object.keys(o).length ? q(id, o) : c.windows.get(id)));
+  for (const k of ['get', 'getAll', 'set', 'remove']) swap('cookies.' + k, q => cb(({ firstPartyDomain, storeId, ...o }) => q(storeId && storeId !== store ? { ...o, storeId } : o)));
+  for (const o of both) if (o.tabs?.onCreated) { const e = o.tabs.onCreated, add = e.addListener.bind(e); put(e, 'addListener', f => add(t => f(ffTab(t)))); }
   set('extension', {});
   set('extension.getURL', p => c.runtime.getURL(p));
   const bgPage = () => c.extension?.getViews?.().find(v => { try { return v.prizmaJudge; } catch { return false; } }) ?? null;
@@ -62,8 +100,6 @@
   if (!isBg) return;
 
   // ---- background page only
-  // the page is a view of the window that hosts it, so "current" would mean itself
-  swap('tabs.query', q => (o, f) => q(o?.currentWindow ? { ...o, currentWindow: undefined, lastFocusedWindow: true } : o, ...(f ? [f] : [])));
   c.contextMenus?.removeAll(); // Firefox forgets them on exit, Chromium does not
   // it opens after Chromium has sent these events
   const ver = c.runtime.getManifest().version, old = localStorage.prizmaVersion; localStorage.prizmaVersion = ver;
@@ -71,12 +107,6 @@
     put(o.runtime, 'onStartup', { addListener: f => old && queueMicrotask(f), removeListener() {}, hasListener: () => false });
     put(o.runtime, 'onInstalled', { addListener: f => old !== ver && setTimeout(f, 0, old ? { reason: 'update', previousVersion: old, temporary: false } : { reason: 'install', temporary: false }), removeListener() {}, hasListener: () => false });
   }
-  const esc = t => t.replace(/[.+?^${}()|[\]\\]/g, '\\$&');
-  const matcher = p => {
-    if (p === '<all_urls>') return /^(https?|wss?):/;
-    const [, sch, host, path] = p.match(/^([\w*-]+):\/\/([^/]*)(\/.*)$/) || []; if (!sch) return /$^/;
-    return new RegExp(`^${sch === '*' ? '(https?|wss?)' : sch}://${host === '*' ? '[^/]+' : host.startsWith('*.') ? '([^/]+\\.)?' + esc(host.slice(2)) : esc(host)}(:\\d+)?${esc(path).replace(/\*/g, '.*')}$`);
-  };
   const hooks = { onBeforeRequest: [], onBeforeSendHeaders: [] };
   // the browser adds this function a moment after the page starts
   const say = o => g.prizmaAnswer ? g.prizmaAnswer(JSON.stringify(o)) : setTimeout(say, 5, o);
