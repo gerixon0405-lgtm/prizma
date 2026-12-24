@@ -14,6 +14,8 @@ function h(sel, props, ...kids) {
 }
 /** The interface in the user's language: English text → theirs. `h` looks up every text, title and placeholder by itself. */
 let DICT = {}; const tr = s => DICT[s] ?? s;
+/** For names and titles: they are not ours to translate. */
+const raw = s => document.createTextNode(s);
 /** T`Hello ${name}`: looked up as "Hello {0}", so a translation can put its parts in another order. */
 const T = (parts, ...v) => tr(parts.reduce((a, p, i) => `${a}{${i - 1}}${p}`)).replace(/\{(\d)\}/g, (_, i) => v[i]);
 const debounce = (f, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(f, ms, ...a); }; };
@@ -47,7 +49,7 @@ function face(o) {
 }
 
 // ---------------------------------------------------------------- state
-const S = { tabs: [], active: 0, side: 0, set: {}, favs: [], hist: [], profiles: [], profile: '', closed: [], dls: new Map(), exts: null, incognito: false, windows: false, version: '' };
+const S = { tabs: [], active: 0, side: 0, set: {}, favs: [], hist: [], profiles: [], profile: '', lang: 'en', closed: [], dls: new Map(), exts: null, incognito: false, windows: false, version: '' };
 const tabOf = id => S.tabs.find(t => t.id === id), cur = () => tabOf(S.active);
 let seq = 0; const newId = () => Date.now() * 100 + (seq++ % 100);
 const store = (key, value) => send('save', { key, value });
@@ -55,42 +57,43 @@ const saveSession = debounce(() => { if (S.first) store('session', { tabs: S.tab
 const saveHist = debounce(() => store('history', S.hist), 3000);
 const saveFavs = () => { store('favs', S.favs); rail(); refreshStart(); };
 
-const ENGINES = { google: ['Google', 'https://www.google.com/search?q=%s'], ddg: ['DuckDuckGo', 'https://duckduckgo.com/?q=%s'], bing: ['Bing', 'https://www.bing.com/search?q=%s'], brave: ['Brave', 'https://search.brave.com/search?q=%s'], startpage: ['Startpage', 'https://www.startpage.com/do/search?q=%s'], own: ['Saját', ''] };
-const THEMES = { aurora: 'Aurora', ejfel: 'Éjfél', naplemente: 'Naplemente', menta: 'Menta', cseresznye: 'Cseresznye', grafit: 'Grafit' };
+const ENGINES = { google: ['Google', 'https://www.google.com/search?q=%s'], ddg: ['DuckDuckGo', 'https://duckduckgo.com/?q=%s'], bing: ['Bing', 'https://www.bing.com/search?q=%s'], brave: ['Brave', 'https://search.brave.com/search?q=%s'], startpage: ['Startpage', 'https://www.startpage.com/do/search?q=%s'], own: ['Custom', ''] };
+const THEMES = { aurora: 'Aurora', ejfel: 'Midnight', naplemente: 'Sunset', menta: 'Mint', cseresznye: 'Cherry', grafit: 'Graphite' };
 const ACT = {
-  newtab: ['Új lap', 'ctrl+t', () => newTab()], close: ['Lap bezárása', 'ctrl+w', () => closeTab(S.active)], reopen: ['Bezárt lap visszanyitása', 'ctrl+shift+t', () => reopen()],
-  next: ['Következő lap', 'ctrl+tab', () => step(1)], prev: ['Előző lap', 'ctrl+shift+tab', () => step(-1)], omni: ['Címsor', 'ctrl+l', () => focusOmni()],
-  reload: ['Újratöltés', 'ctrl+r', () => nav('reload')], hard: ['Újratöltés gyorsítótár nélkül', 'ctrl+shift+r', () => nav('hard')], back: ['Vissza', 'alt+left', () => nav('back')], fwd: ['Előre', 'alt+right', () => nav('forward')],
-  edit: ['Edit mód', 'ctrl+e', () => edit()], split: ['Oldal melléhelyezése', 'ctrl+shift+e', () => toggleSide()], win: ['Új ablak', 'ctrl+n', () => send('win', { a: 'new' })], incog: ['Privát ablak', 'ctrl+shift+n', () => send('win', { a: 'incognito' })],
-  star: ['Kedvencekhez', 'ctrl+d', () => star()], settings: ['Beállítások', 'ctrl+,', () => openKind('settings')], hist: ['Előzmények', 'ctrl+h', () => newTab('chrome://history/')], dls: ['Letöltések', 'ctrl+j', () => newTab('chrome://downloads/')], full: ['Teljes képernyő', 'f11', () => send('win', { a: 'full' })],
+  newtab: ['New tab', 'ctrl+t', () => newTab()], close: ['Close tab', 'ctrl+w', () => closeTab(S.active)], reopen: ['Reopen closed tab', 'ctrl+shift+t', () => reopen()],
+  next: ['Next tab', 'ctrl+tab', () => step(1)], prev: ['Previous tab', 'ctrl+shift+tab', () => step(-1)], omni: ['Address bar', 'ctrl+l', () => focusOmni()],
+  reload: ['Reload', 'ctrl+r', () => nav('reload')], hard: ['Reload without cache', 'ctrl+shift+r', () => nav('hard')], back: ['Back', 'alt+left', () => nav('back')], fwd: ['Forward', 'alt+right', () => nav('forward')],
+  edit: ['Edit mode', 'ctrl+e', () => edit()], split: ['Put page on the side', 'ctrl+shift+e', () => toggleSide()], win: ['New window', 'ctrl+n', () => send('win', { a: 'new' })], incog: ['Private window', 'ctrl+shift+n', () => send('win', { a: 'incognito' })],
+  star: ['Add to favorites', 'ctrl+d', () => star()], settings: ['Settings', 'ctrl+,', () => openKind('settings')], hist: ['History', 'ctrl+h', () => newTab('chrome://history/')], dls: ['Downloads', 'ctrl+j', () => newTab('chrome://downloads/')], full: ['Full screen', 'f11', () => send('win', { a: 'full' })],
 };
 const BUTTONS = {
-  back: ['Vissza', () => nav('back')], fwd: ['Előre', () => nav('forward')], reload: ['Újratöltés', () => cur()?.loading ? nav('stop') : nav('reload')], home: ['Kezdőlap', () => home()], omni: ['Címsor'],
-  star: ['Kedvenc', () => star()], edit: ['Edit mód: szabd át ezt az oldalt', () => edit()], split: ['Oldalra tesz', b => sideMenu(b)], ext: ['Bővítmények', b => extMenu(b)], dl: ['Letöltések', b => dlMenu(b)], friends: ['Barátok és közös böngészés', b => friendsMenu(b)], profile: ['Profilok', b => profileMenu(b)], menu: ['Menü', b => mainMenu(b)],
+  back: ['Back', () => nav('back')], fwd: ['Forward', () => nav('forward')], reload: ['Reload', () => cur()?.loading ? nav('stop') : nav('reload')], home: ['Home page', () => home()], omni: ['Address bar'],
+  star: ['Favorite', () => star()], edit: ['Edit mode: reshape this page', () => edit()], split: ['Put on the side', b => sideMenu(b)], ext: ['Add-ons', b => extMenu(b)], dl: ['Downloads', b => dlMenu(b)], friends: ['Friends and browsing together', b => friendsMenu(b)], profile: ['Profiles', b => profileMenu(b)], menu: ['Menu', b => mainMenu(b)],
 };
 /** Every setting: k key, n name, d default, plus v (CSS variable) or a (data attribute). The settings page is generated from this. */
 const SCHEMA = [
-  ['Megjelenés', 'brush', [
-    { k: 'theme', n: 'Téma', d: 'aurora', a: 'theme', type: 'theme' }, { k: 'mode', n: 'Világosság', d: 'dark', a: 'mode', opts: { dark: 'Sötét', light: 'Világos' } }, { k: 'accent', n: 'Kiemelőszín', d: '#7c9cff', v: '--accent', type: 'color' },
-    { k: 'yt', get hide() { return S.set.theme === 'goryon'; }, n: 'YouTube a böngésző stílusában', d: false, s: 'A YouTube is megkapja a böngésző hátterét, üvegét, színeit és animációit.' },
-    { k: 'wall', n: 'Háttér', d: '', type: 'wall', tall: 1 }, { k: 'font', n: 'Betűtípus', d: '', type: 'text', s: 'Bármely telepített betűtípus neve', ph: 'Rendszer alapértelmezett' }, { k: 'zoom', n: 'Felület mérete', d: 1, late: 1, min: .8, max: 1.5, step: .05, u: '×' }]],
-  ['Üveghatás', 'eye', [
-    { k: 'lens', n: 'Fénytörés', d: 26, min: 0, max: 80, u: '', s: 'Mennyire hajlítja meg az üveg széle a mögötte lévő képet' }, { k: 'blur', n: 'Elmosás', d: 8, v: '--blur', min: 0, max: 50, u: 'px' }, { k: 'tint', n: 'Üveg sűrűsége', d: 14, v: '--tint', min: 0, max: 80, u: '%' }, { k: 'sat', n: 'Színtelítettség', d: 170, v: '--sat', min: 50, max: 300, u: '%' },
-    { k: 'rim', n: 'Peremfény', d: .6, v: '--rim', min: 0, max: 1, step: .05, u: '' }, { k: 'glow', n: 'A fény kövesse az egeret', d: true }, { k: 'round', n: 'Üveg lekerekítése', d: 18, v: '--round', min: 0, max: 40, u: 'px' }, { k: 'page', n: 'Weboldal lekerekítése', d: 14, v: '--page', min: 0, max: 40, u: 'px' }, { k: 'gap', n: 'Térközök', d: 8, v: '--gap', late: 1, min: 0, max: 28, u: 'px' }]],
-  ['Elrendezés', 'win', [
-    { k: 'tabs', n: 'Lapfülek helye', d: 'top', a: 'tabs', opts: { top: 'Fent', bottom: 'Lent', left: 'Balra', right: 'Jobbra' } }, { k: 'shape', n: 'Lapfülek alakja', d: 'round', a: 'shape', opts: { round: 'Lekerekített', pill: 'Kapszula', square: 'Szögletes' } }, { k: 'tabw', n: 'Lapfülek szélessége', d: 210, v: '--tabw', late: 1, min: 90, max: 340, u: 'px' },
-    { k: 'rail', n: 'Oldalsáv', d: 'left', a: 'rail', opts: { left: 'Balra', right: 'Jobbra', off: 'Kikapcsolva' } }, { k: 'dock', n: 'Oldalra tett lap', d: 'right', a: 'dock', opts: { left: 'Balra', right: 'Jobbra' } }, { k: 'compact', n: 'Kompakt mód', d: false, a: 'compact' },
-    { k: 'bar', n: 'Eszköztár gombjai', d: Object.keys(BUTTONS), type: 'bar', tall: 1, s: 'Húzással rendezd át, kattintással kapcsold ki vagy be' }, { k: 'off', d: ['home'], hide: 1 }]],
-  ['Animációk', 'anim', [
-    { k: 'anim', n: 'Stílus', d: 'spring', a: 'anim', opts: { spring: 'Folyékony', slide: 'Csúszó', fade: 'Áttűnő', none: 'Nincs' } }, { k: 'speed', n: 'Sebesség', d: 1, v: '--speed', min: .3, max: 3, step: .1, u: '×' }, { k: 'motion', n: 'Mozgó háttér', d: true, a: 'motion' }]],
-  ['Kezdőlap', 'home', [
-    { k: 'clock', n: 'Óra', d: true }, { k: 'hello', n: 'Köszöntés', d: true }, { k: 'name', n: 'Hogyan szólítsalak?', d: '', type: 'text', ph: 'Név vagy becenév' }, { k: 'finder', n: 'Kereső', d: true }, { k: 'tiles', n: 'Kedvencek csempéi', d: true }, { k: 'tile', n: 'Csempék mérete', d: 92, v: '--tile', min: 64, max: 150, u: 'px' }, { k: 'startup', n: 'Indításkor', d: 'start', opts: { start: 'Üres oldal', tabs: 'Előző lapok', url: 'Megadott oldal' } }, { k: 'homeUrl', n: 'Megadott oldal', d: '', type: 'text', ph: 'https://…' }]],
-  ['Keresés', 'search', [{ k: 'engine', n: 'Keresőmotor', d: 'google', opts: Object.fromEntries(Object.entries(ENGINES).map(([k, v]) => [k, v[0]])) }, { k: 'engineUrl', n: 'Saját kereső címe', d: '', type: 'text', s: 'A %s helyére kerül a keresett szöveg', ph: 'https://pelda.hu/?q=%s' }, { k: 'remember', n: 'Előzmények a címsor javaslataihoz', d: true }]],
-  ['Billentyűk', 'key', [{ k: 'keys', n: '', d: {}, type: 'keys', tall: 1 }]],
-  ['Barátok', 'friends', [{ type: 'friends', tall: 1 }]],
-  ['Profilok', 'user', [{ type: 'profiles', tall: 1 }]],
-  ['Haladó', 'code', [{ k: 'css', n: 'Saját CSS a felülethez', d: '', type: 'css', tall: 1, s: 'Bármit átírhatsz vele a böngésző kinézetében' }, { k: 'hwvideo', get hide() { return S.windows; }, n: 'Hardveres videódekódolás Linuxon', d: false, s: 'Kíméli a processzort, de két videókártyás gépen összeomolhat tőle a lejátszás. Újraindítás után érvényes.' }, { type: 'io', n: 'Beállítások mentése és betöltése', tall: 1 }, { type: 'engine', n: 'A motor saját beállításai', s: 'Jelszavak, sütik, engedélyek, nyelvek, tárhely' }]],
-  ['Kód', 'star', [{ type: 'secret', n: 'Kódbeíró', s: 'Ha tudsz egy titkos kódot, ide írd be', tall: 1 }]],
+  ['Appearance', 'brush', [
+    { type: 'lang', n: 'Language', s: 'Websites and the engine’s own pages follow after a restart.' },
+    { k: 'theme', n: 'Theme', d: 'aurora', a: 'theme', type: 'theme' }, { k: 'mode', n: 'Brightness', d: 'dark', a: 'mode', opts: { dark: 'Dark', light: 'Light' } }, { k: 'accent', n: 'Accent color', d: '#7c9cff', v: '--accent', type: 'color' },
+    { k: 'yt', get hide() { return S.set.theme === 'goryon'; }, n: 'YouTube in the browser’s style', d: false, s: 'YouTube gets the browser’s background, glass, colors and animations too.' },
+    { k: 'wall', n: 'Background', d: '', type: 'wall', tall: 1 }, { k: 'font', n: 'Font', d: '', type: 'text', s: 'The name of any installed font', ph: 'System default' }, { k: 'zoom', n: 'Interface size', d: 1, late: 1, min: .8, max: 1.5, step: .05, u: '×' }]],
+  ['Glass effect', 'eye', [
+    { k: 'lens', n: 'Refraction', d: 26, min: 0, max: 80, u: '', s: 'How much the edge of the glass bends the picture behind it' }, { k: 'blur', n: 'Blur', d: 8, v: '--blur', min: 0, max: 50, u: 'px' }, { k: 'tint', n: 'Glass density', d: 14, v: '--tint', min: 0, max: 80, u: '%' }, { k: 'sat', n: 'Color saturation', d: 170, v: '--sat', min: 50, max: 300, u: '%' },
+    { k: 'rim', n: 'Edge light', d: .6, v: '--rim', min: 0, max: 1, step: .05, u: '' }, { k: 'glow', n: 'The light follows the mouse', d: true }, { k: 'round', n: 'Glass corners', d: 18, v: '--round', min: 0, max: 40, u: 'px' }, { k: 'page', n: 'Page corners', d: 14, v: '--page', min: 0, max: 40, u: 'px' }, { k: 'gap', n: 'Gaps', d: 8, v: '--gap', late: 1, min: 0, max: 28, u: 'px' }]],
+  ['Layout', 'win', [
+    { k: 'tabs', n: 'Tab position', d: 'top', a: 'tabs', opts: { top: 'Top', bottom: 'Bottom', left: 'Left', right: 'Right' } }, { k: 'shape', n: 'Tab shape', d: 'round', a: 'shape', opts: { round: 'Rounded', pill: 'Pill', square: 'Square' } }, { k: 'tabw', n: 'Tab width', d: 210, v: '--tabw', late: 1, min: 90, max: 340, u: 'px' },
+    { k: 'rail', n: 'Sidebar', d: 'left', a: 'rail', opts: { left: 'Left', right: 'Right', off: 'Off' } }, { k: 'dock', n: 'Side page', d: 'right', a: 'dock', opts: { left: 'Left', right: 'Right' } }, { k: 'compact', n: 'Compact mode', d: false, a: 'compact' },
+    { k: 'bar', n: 'Toolbar buttons', d: Object.keys(BUTTONS), type: 'bar', tall: 1, s: 'Drag to rearrange, click to turn on or off' }, { k: 'off', d: ['home'], hide: 1 }]],
+  ['Animations', 'anim', [
+    { k: 'anim', n: 'Style', d: 'spring', a: 'anim', opts: { spring: 'Fluid', slide: 'Slide', fade: 'Fade', none: 'None' } }, { k: 'speed', n: 'Speed', d: 1, v: '--speed', min: .3, max: 3, step: .1, u: '×' }, { k: 'motion', n: 'Moving background', d: true, a: 'motion' }]],
+  ['Home page', 'home', [
+    { k: 'clock', n: 'Clock', d: true }, { k: 'hello', n: 'Greeting', d: true }, { k: 'name', n: 'What should I call you?', d: '', type: 'text', ph: 'Name or nickname' }, { k: 'finder', n: 'Search box', d: true }, { k: 'tiles', n: 'Favorite tiles', d: true }, { k: 'tile', n: 'Tile size', d: 92, v: '--tile', min: 64, max: 150, u: 'px' }, { k: 'startup', n: 'On startup', d: 'start', opts: { start: 'Empty page', tabs: 'Previous tabs', url: 'This page' } }, { k: 'homeUrl', n: 'This page', d: '', type: 'text', ph: 'https://…' }]],
+  ['Search', 'search', [{ k: 'engine', n: 'Search engine', d: 'google', opts: Object.fromEntries(Object.entries(ENGINES).map(([k, v]) => [k, v[0]])) }, { k: 'engineUrl', n: 'Address of your own search engine', d: '', type: 'text', s: '%s is replaced with the searched text', ph: 'https://pelda.hu/?q=%s' }, { k: 'remember', n: 'History for address bar suggestions', d: true }]],
+  ['Keys', 'key', [{ k: 'keys', n: '', d: {}, type: 'keys', tall: 1 }]],
+  ['Friends', 'friends', [{ type: 'friends', tall: 1 }]],
+  ['Profiles', 'user', [{ type: 'profiles', tall: 1 }]],
+  ['Advanced', 'code', [{ k: 'css', n: 'Custom CSS for the interface', d: '', type: 'css', tall: 1, s: 'You can rewrite anything about the browser’s look with it' }, { k: 'hwvideo', get hide() { return S.windows; }, n: 'Hardware video decoding on Linux', d: false, s: 'Easier on the processor, but playback may crash on machines with two graphics cards. Takes effect after a restart.' }, { type: 'io', n: 'Save and load settings', tall: 1 }, { type: 'intro', n: 'Introduction' }, { type: 'engine', n: 'The engine’s own settings', s: 'Passwords, cookies, permissions, storage' }]],
+  ['Code', 'star', [{ type: 'secret', n: 'Code entry', s: 'If you know a secret code, type it here', tall: 1 }]],
 ];
 const ITEMS = SCHEMA.flatMap(s => s[2]).filter(i => i.k), DEF = Object.fromEntries(ITEMS.map(i => [i.k, i.d]));
 
@@ -101,7 +104,9 @@ function apply() {
     if (i.v) r.style.setProperty(i.v, i.type === 'color' ? x : x + (i.u === '×' ? '' : i.u));
     if (i.a) b.dataset[i.k] = x === true ? 'on' : x === false ? 'off' : x;
   }
-  r.dataset.theme = S.set.theme; r.dataset.mode = S.set.theme === 'goryon' ? 'light' : S.set.mode; // the page background lives on <html>
+  const gory = S.set.theme === 'goryon', mode = S.incognito ? 'dark' : S.set.mode; r.dataset.theme = S.set.theme; b.dataset.mode = mode; r.dataset.mode = gory ? 'light' : mode; // the page background lives on <html>
+  // dark letters need a light wallpaper
+  for (const n of [0, 1, 2, 3, 4]) mode === 'light' && !gory ? b.style.setProperty('--b' + n, `color-mix(in srgb, ${getComputedStyle(r).getPropertyValue('--b' + (n || 1))}, #fff ${n ? 45 : 84}%)`) : b.style.removeProperty('--b' + n);
   r.style.setProperty('--font', S.set.font ? `"${S.set.font.replace(/["\\]/g, '')}", system-ui, sans-serif` : ''); if (!S.set.font) r.style.removeProperty('--font');
   $('#user').textContent = S.set.css;
   const pic = S.set.wall === 'img' ? S.wallpaper : '', w = $('#wall');
@@ -192,11 +197,11 @@ function drawTab(t) {
   el.title = t.title || t.url || ''; el.setAttribute('aria-selected', t.id === S.active);
   const shared = sharing() && R.tab === t.id, key = [t.loading, t.kind, t.icon, t.url, name(t), t.muted, S.set.theme, shared].join('\n'), same = el.key === key; el.key = key;
   if (!same) el.replaceChildren( // a new icon element is empty for a frame
-    t.loading ? h('span.spin') : t.kind === 'web' ? face(t) : icon({ settings: 'gear', room: 'friends', watch: 'friends' }[t.kind] || 'home'), h('b', null, name(t)), shared ? icon('friends') : '', t.muted ? icon('mute') : '', h('button.x', { title: 'Bezárás', onclick: () => closeTab(t.id) }, icon('stop')));
+    t.loading ? h('span.spin') : t.kind === 'web' ? face(t) : icon({ settings: 'gear', intro: 'star', room: 'friends', watch: 'friends' }[t.kind] || 'home'), h('b', null, raw(name(t))), shared ? icon('friends') : '', t.muted ? icon('mute') : '', h('button.x', { title: 'Close', onclick: () => closeTab(t.id) }, icon('stop')));
   el.classList.toggle('on', t.id === S.active); el.classList.toggle('side', t.id === S.side); el.classList.toggle('pin', !!t.pin); el.classList.toggle('asleep', t.kind === 'web' && !t.live);
   return el;
 }
-const name = t => t.kind === 'settings' ? 'Beállítások' : t.kind === 'start' ? 'Új lap' : t.kind === 'room' ? tr('Room') : t.kind === 'watch' ? R?.info.title || tr('Shared tab') : t.title || site(t.url) || t.url;
+const name = t => t.kind === 'settings' ? tr('Settings') : t.kind === 'start' ? tr('New tab') : t.kind === 'intro' ? 'Prizma' : t.kind === 'room' ? tr('Room') : t.kind === 'watch' ? R?.info.title || tr('Shared tab') : t.title || site(t.url) || t.url;
 function drawTabs() {
   const box = $('#tabs'); S.tabs.sort((a, b) => !!b.pin - !!a.pin);
   S.tabs.forEach(drawTab); const want = S.tabs.map(t => t.el), have = $$('.tab:not(.bye)', box);
@@ -245,10 +250,11 @@ function activate(id) {
   if (t.kind === 'start') { focusOmni(); } else if (t.live) send('focus', { id });
 }
 function drawPanes() {
+  document.body.classList.toggle('intro', cur()?.kind === 'intro' && introAt < 2);
   for (const [q, id] of [['#main', S.active], ['#side', S.side]]) {
     const p = $(q), t = tabOf(id); p.hidden = !t; if (!t) { p.replaceChildren(); continue; }
     const key = t.kind + t.id + !!t.live; if (p.dataset.key === key) continue; p.dataset.key = key; p.style.backgroundImage = '';
-    p.replaceChildren(t.kind === 'start' ? startPage() : t.kind === 'settings' ? settingsPage() : t.kind === 'room' ? R?.view || '' : t.kind === 'watch' ? R?.screen.el || '' : t.live ? '' : h('div.wait', null, h('span.spin')));
+    p.replaceChildren(t.kind === 'start' ? startPage() : t.kind === 'settings' ? settingsPage() : t.kind === 'intro' ? introPage() : t.kind === 'room' ? R?.view || '' : t.kind === 'watch' ? R?.screen.el || '' : t.live ? '' : h('div.wait', null, h('span.spin')));
   }
   $('#split').hidden = !tabOf(S.side); relens(); layout(); if (R?.screen.video.srcObject) R.screen.video.play().catch(() => {}); // it stops when its place in the page changes
 }
@@ -256,6 +262,7 @@ const refreshStart = () => { for (const p of $$('.pane')) if ($('.start', p)) p.
 function closeTab(id) { const t = tabOf(id); if (!t) return; if (t.live) send('close', { id }); else if (!t.waking) gone(id); }
 function gone(id) {
   const i = S.tabs.findIndex(t => t.id === id); if (i < 0) return; const [t] = S.tabs.splice(i, 1);
+  if (t.kind === 'intro') { S.set.intro = true; persist(); }
   if (t.kind === 'web') { S.closed.push({ url: t.url, title: t.title, icon: t.icon, at: i }); S.closed.splice(0, S.closed.length - 25); }
   if (S.side === id) S.side = 0; if (R?.tab === id) roomGone();
   if (S.active === id) { const free = S.tabs.filter(x => x.id !== S.side), n = tabOf(t.opener) || S.tabs[i] || S.tabs[i - 1]; const pick = n && n.id !== S.side ? n : free[0]; if (pick) activate(pick.id); else newTab(); }
@@ -265,7 +272,7 @@ const reopen = () => { const c = S.closed.pop(); if (c) newTab(c.url, c); };
 const step = d => { const l = S.tabs.filter(t => t.id !== S.side), i = l.findIndex(t => t.id === S.active); activate(l[(i + d + l.length) % l.length].id); };
 const nav = a => { const t = cur(); if (t?.kind === 'watch') return roomDo({ k: 'go', a }); if (t?.live) send('nav', { id: t.id, a }); };
 const home = () => { const t = cur(); if (t.kind === 'start') return; t.live ? newTab() : (t.kind = 'start', activate(t.id)); };
-function edit() { const t = cur(); if (!t?.live || !/^(https?|file):/.test(t.url)) return toast('Nyiss meg egy weboldalt, és azt át tudod szabni ✨'); send('edit', { id: t.id }); send('focus', { id: t.id }); }
+function edit() { const t = cur(); if (!t?.live || !/^(https?|file):/.test(t.url)) return toast('Open a website and you can reshape it ✨'); send('edit', { id: t.id }); send('focus', { id: t.id }); }
 
 // side by side
 function dock(id) {
@@ -315,7 +322,9 @@ edge($('#grip'), e => {
 });
 
 // ---------------------------------------------------------------- toolbar, omnibox, rail
-const omni = h('input', { placeholder: 'Keresés vagy webcím', spellcheck: false, 'aria-label': 'Címsor', autocomplete: 'off' });
+const omni = h('input', { placeholder: 'Search or web address', spellcheck: false, 'aria-label': 'Address bar', autocomplete: 'off' });
+/** What exists before the language is known, with its English texts. */
+const STATIC = [...$$('[title], [aria-label]'), omni].flatMap(e => ['title', 'aria-label', 'placeholder'].filter(a => e.hasAttribute(a)).map(a => [e, a, e.getAttribute(a)]));
 const omniBox = h('div#omni', { onpointerdown: e => { if (e.target !== omni) { e.preventDefault(); omni.focus(); } } }, h('span.sec'), omni, h('span#site'));
 function toolbar() {
   const kept = document.activeElement === omni;
@@ -327,10 +336,10 @@ function drawOmni() {
   let t = cur(); if (!t) return; if (t.kind === 'watch') t = { ...t, url: R?.info.url || '', back: R?.can, fwd: R?.can }; const web = t.kind === 'web' || !!t.url;
   if (document.activeElement !== omni || !omni.dataset.typed) omni.value = web ? pretty(t.url) : '';
   $('.sec', omniBox).replaceChildren(icon(!web ? 'search' : t.url.startsWith('http:') && !/^(localhost|127\.)/.test(site(t.url)) ? 'warn' : 'lock')); $('.sec', omniBox).classList.toggle('bad', web && t.url.startsWith('http:'));
-  $('.sec', omniBox).title = web && t.url.startsWith('http:') ? 'Nem titkosított kapcsolat' : ''; omniBox.classList.toggle('busy', !!t.loading);
+  $('.sec', omniBox).title = web && t.url.startsWith('http:') ? tr('The connection is not encrypted') : ''; omniBox.classList.toggle('busy', !!t.loading);
   const B = q => $(`[data-b=${q}]`); if (B('back')) B('back').disabled = !t.back; if (B('fwd')) B('fwd').disabled = !t.fwd; B('reload')?.replaceChildren(icon(t.loading ? 'stop' : 'reload')); B('edit')?.classList.toggle('lit', !!t.editing); B('star')?.classList.toggle('lit', web && S.favs.some(f => f.url === t.url)); B('split')?.classList.toggle('lit', !!S.side);
   const amo = web && t.url.match(/^https:\/\/addons\.mozilla\.org\/(?:[\w-]+\/)?(?:firefox|android)\/addon\/([^/?#]+)/);
-  $('#site').replaceChildren(...(amo ? [h('button.chip', { onclick: () => { toast('Letöltöm és átalakítom a kiegészítőt…'); send('extGet', { id: t.id, url: `https://addons.mozilla.org/firefox/downloads/latest/${amo[1]}/latest.xpi` }); } }, '+ Telepítés a Prizmába')] : S.incognito ? [h('span.chip', null, 'Privát')] : R?.tab === t.id ? [h('button.chip', { title: 'Room', onclick: roomShow }, T`${R.mates.size + 1} here`)] : []));
+  $('#site').replaceChildren(...(amo ? [h('button.chip', { onclick: () => { toast('Downloading and converting the add-on…'); send('extGet', { id: t.id, url: `https://addons.mozilla.org/firefox/downloads/latest/${amo[1]}/latest.xpi` }); } }, '+ Install in Prizma')] : S.incognito ? [h('span.chip', null, 'Private')] : R?.tab === t.id ? [h('button.chip', { title: 'Room', onclick: roomShow }, T`${R.mates.size + 1} here`)] : []));
   activity(); roomButton();
 }
 const pretty = u => { try { return decodeURI(u).replace(/^https:\/\/(www\.)?/, '').replace(/^([^/]+)\/$/, '$1'); } catch { return u; } };
@@ -347,12 +356,12 @@ function suggest(q) {
   const score = o => (site(o.url).startsWith(w[0]) ? 50 : 0) + Math.min(30, (o.n || 1) * 2) + (o.fav ? 25 : 0) + (o.tab ? 12 : 0);
   const list = [...S.tabs.filter(t => t.kind === 'web' && t.id !== S.active).map(t => ({ ...t, tab: t.id })), ...S.favs.map(f => ({ ...f, fav: 1 })), ...S.hist].filter(o => hit(o) && !seen.has(o.url) && seen.add(o.url)).sort((a, b) => score(b) - score(a)).slice(0, 7);
   const direct = toUrl(q), isSearch = !direct.toLowerCase().includes(q.trim().toLowerCase()) || /[?&]q=/.test(direct) && !/^https?:/.test(q);
-  return [{ q, title: q, note: isSearch ? (ENGINES[S.set.engine]?.[0] || '') + ' keresés' : 'Megnyitás', ic: isSearch ? 'search' : 'fwd' }, ...list];
+  return [{ q, title: q, note: isSearch ? T`${tr(ENGINES[S.set.engine]?.[0] || '')} search` : 'Open', ic: isSearch ? 'search' : 'fwd' }, ...list];
 }
 let sel = 0;
 function showSuggest(input, anchor) {
   const q = input.value; if (!q.trim()) return closePops(); const list = suggest(q); sel = 0;
-  const rows = list.map((o, i) => h('button.row' + (i ? '' : '.sel'), { tabIndex: -1, onpointerdown: e => { e.preventDefault(); pick(o, e.ctrlKey || e.button === 1); } }, o.ic ? icon(o.ic) : face(o), h('span', null, o.title || pretty(o.url)), h('small', null, o.note || (o.tab ? 'Váltás a lapra' : pretty(o.url)))));
+  const rows = list.map((o, i) => h('button.row' + (i ? '' : '.sel'), { tabIndex: -1, onpointerdown: e => { e.preventDefault(); pick(o, e.ctrlKey || e.button === 1); } }, o.ic ? icon(o.ic) : face(o), h('span', null, raw(o.title || pretty(o.url))), h('small', null, o.note || (o.tab ? 'Switch to tab' : pretty(o.url)))));
   POP.rows = rows; POP.pick = i => pick(list[i]);
   if (POP.kind === 'omni' && popped()) { popped().replaceChildren(...rows); return layout(); }
   pop(anchor, rows, { kind: 'omni', width: anchor.offsetWidth, keep: input });
@@ -369,13 +378,13 @@ function wire(input, anchor) {
 addEventListener('focusin', e => { if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) send('focus', {}); });
 wire(omni, () => omniBox); omni.addEventListener('focus', () => setTimeout(() => omni.select(), 0)); omni.addEventListener('blur', () => { delete omni.dataset.typed; if (POP.kind === 'omni') closePops(); drawOmni(); });
 
-function star() { const t = cur(); if (t.kind !== 'web') return; const i = S.favs.findIndex(f => f.url === t.url); if (i >= 0) { S.favs.splice(i, 1); toast('Törölve a kedvencek közül'); } else { S.favs.push({ url: t.url, title: t.title, icon: t.icon }); toast('Hozzáadva a kedvencekhez ★'); } saveFavs(); drawOmni(); }
+function star() { const t = cur(); if (t.kind !== 'web') return; const i = S.favs.findIndex(f => f.url === t.url); if (i >= 0) { S.favs.splice(i, 1); toast('Removed from favorites'); } else { S.favs.push({ url: t.url, title: t.title, icon: t.icon }); toast('Added to favorites ★'); } saveFavs(); drawOmni(); }
 function rail() {
   const items = S.favs.filter(f => f.rail);
-  $('#rail').replaceChildren(...items.map(f => h('button.ib' + (tabOf(S.side)?.app === f.url ? '.on' : ''), { title: f.title + '\nKattintás: oldalra, középső gomb: új lap', onclick: () => railOpen(f), onauxclick: e => e.button === 1 && newTab(f.url), oncontextmenu: e => { e.preventDefault(); pop(e, [item('Megnyitás új lapon', 'plus', () => newTab(f.url)), item('Levétel az oldalsávról', 'stop', () => { f.rail = false; saveFavs(); })]); } }, face({ guess: 1, ...f }))), items.length ? h('hr') : '', h('button.ib', { title: 'Az aktuális oldal az oldalsávra', onclick: railAdd }, icon('plus')), h('span', { style: 'flex:1' }), h('button.ib', { title: 'Beállítások', onclick: () => openKind('settings') }, icon('gear')));
+  $('#rail').replaceChildren(...items.map(f => h('button.ib' + (tabOf(S.side)?.app === f.url ? '.on' : ''), { title: f.title + '\n' + tr('Click: on the side, middle button: new tab'), onclick: () => railOpen(f), onauxclick: e => e.button === 1 && newTab(f.url), oncontextmenu: e => { e.preventDefault(); pop(e, [item('Open in new tab', 'plus', () => newTab(f.url)), item('Remove from the sidebar', 'stop', () => { f.rail = false; saveFavs(); })]); } }, face({ guess: 1, ...f }))), items.length ? h('hr') : '', h('button.ib', { title: 'Add the current page to the sidebar', onclick: railAdd }, icon('plus')), h('span', { style: 'flex:1' }), h('button.ib', { title: 'Settings', onclick: () => openKind('settings') }, icon('gear')));
 }
 function railOpen(f) { const t = S.tabs.find(t => t.app === f.url); if (t && S.side === t.id) { S.side = 0; drawTabs(); drawPanes(); } else if (t) dock(t.id); else { const n = newTab(f.url, { side: true, title: f.title, icon: f.icon }); n.app = f.url; } rail(); }
-function railAdd() { const t = cur(); if (t.kind !== 'web') return toast('Nyiss meg egy oldalt, és kitűzöm ide'); const f = S.favs.find(f => f.url === t.url); if (f) f.rail = true; else S.favs.push({ url: t.url, title: t.title, icon: t.icon, rail: true }); saveFavs(); }
+function railAdd() { const t = cur(); if (t.kind !== 'web') return toast('Open a page and I will pin it here'); const f = S.favs.find(f => f.url === t.url); if (f) f.rail = true; else S.favs.push({ url: t.url, title: t.title, icon: t.icon, rail: true }); saveFavs(); }
 
 // ---------------------------------------------------------------- popovers
 const POP = {}, popped = () => $('.pop');
@@ -394,59 +403,59 @@ addEventListener('pointerdown', e => { if (!popped() && e.target.closest('#toolb
 addEventListener('pointerdown', e => { if (popped() && !e.target.closest('.pop') && !POP.keep?.parentNode.contains(e.target)) { closePops(); e.target.closest('button')?.addEventListener('click', c => c.stopImmediatePropagation(), { capture: true, once: true }); } }, true);
 const item = (t, ic, f, hint) => h('button.row', { onclick: () => { closePops(); f(); } }, icon(ic), h('span', null, t), hint ? h('small', null, hint) : null);
 const act = (a, ic) => item(ACT[a][0], ic, ACT[a][2], keyName(S.set.keys[a] ?? ACT[a][1]));
-const keyName = k => k.split('+').map(x => ({ left: '←', right: '→' })[x] || x[0].toUpperCase() + x.slice(1)).join(' + ');
+const keyName = k => k.split('+').map(x => ({ left: '←', right: '→' })[x] || tr(x[0].toUpperCase() + x.slice(1))).join(' + ');
 function toast(text) { const t = h('div.toast.glass', null, text); $('#toasts').append(t); relens(); layout(); setTimeout(layout, 700); setTimeout(() => { t.remove(); relens(); layout(); }, 3200); }
 
 function mainMenu(b) {
   const z = a => () => nav(a);
-  pop(b, [act('newtab', 'plus'), act('win', 'win'), act('incog', 'mask'), h('hr'), act('hist', 'hist'), act('dls', 'dl'), item('Bővítmények kezelése', 'ext', () => newTab('chrome://extensions/')), h('hr'),
-    h('div.row', null, icon('search'), h('span', null, 'Nagyítás'), h('button.btn', { onclick: z('out') }, '−'), h('button.btn', { onclick: z('reset') }, '100%'), h('button.btn', { onclick: z('in') }, '+')),
-    item('Keresés az oldalon', 'find', z('find'), 'Ctrl + F'), item('Nyomtatás', 'print', z('print'), 'Ctrl + P'), item('Oldal mentése', 'dl', z('savepage')), item('Oldal forrása', 'code', z('source')), item('Fejlesztői eszközök', 'code', z('devtools'), 'F12'), h('hr'), /^https:\/\/([\w-]+\.)*youtube\.com\//.test(cur()?.url) && S.set.theme !== 'goryon' ? item(S.set.yt ? 'A YouTube eredeti kinézete' : 'YouTube a böngésző stílusában', 'brush', () => setOpt('yt', !S.set.yt)) : null, act('full', 'full'), act('settings', 'gear'),
-    item(UP ? `Frissítés: ${UP.version}` : 'Frissítés keresése', 'dl', () => UP ? updateAsk() : updateCheck(true), 'Prizma ' + S.version)], { kind: 'menu' });
+  pop(b, [act('newtab', 'plus'), act('win', 'win'), act('incog', 'mask'), h('hr'), act('hist', 'hist'), act('dls', 'dl'), item('Manage add-ons', 'ext', () => newTab('chrome://extensions/')), h('hr'),
+    h('div.row', null, icon('search'), h('span', null, 'Zoom'), h('button.btn', { onclick: z('out') }, '−'), h('button.btn', { onclick: z('reset') }, '100%'), h('button.btn', { onclick: z('in') }, '+')),
+    item('Find on page', 'find', z('find'), keyName('ctrl+f')), item('Print', 'print', z('print'), keyName('ctrl+p')), item('Save page', 'dl', z('savepage')), item('Page source', 'code', z('source')), item('Developer tools', 'code', z('devtools'), 'F12'), h('hr'), /^https:\/\/([\w-]+\.)*youtube\.com\//.test(cur()?.url) && S.set.theme !== 'goryon' ? item(S.set.yt ? 'YouTube’s original look' : 'YouTube in the browser’s style', 'brush', () => setOpt('yt', !S.set.yt)) : null, act('full', 'full'), act('settings', 'gear'),
+    item(UP ? T`Update: ${UP.version}` : 'Check for updates', 'dl', () => UP ? updateAsk() : updateCheck(true), 'Prizma ' + S.version)], { kind: 'menu' });
 }
 function tabMenu(t, e) {
-  pop(e, [item('Oldalra tesz', 'split', () => dock(t.id)), item(t.pin ? 'Rögzítés feloldása' : 'Rögzítés', 'pin', () => { t.pin = !t.pin; drawTabs(); }), item('Duplikálás', 'copy', () => newTab(t.url, { opener: t.id })), t.live && item(t.muted ? 'Hang visszakapcsolása' : 'Némítás', 'mute', () => { t.muted = !t.muted; send('nav', { id: t.id, a: 'mute' }); drawTabs(); }), h('hr'), item('Bezárás', 'stop', () => closeTab(t.id)), item('Többi bezárása', 'stop', () => S.tabs.filter(x => x !== t && !x.pin).forEach(x => closeTab(x.id))), S.closed.length ? act('reopen', 'hist') : null]);
+  pop(e, [item('Put on the side', 'split', () => dock(t.id)), item(t.pin ? 'Unpin' : 'Pin', 'pin', () => { t.pin = !t.pin; drawTabs(); }), item('Duplicate', 'copy', () => newTab(t.url, { opener: t.id })), t.live && item(t.muted ? 'Unmute' : 'Mute', 'mute', () => { t.muted = !t.muted; send('nav', { id: t.id, a: 'mute' }); drawTabs(); }), h('hr'), item('Close', 'stop', () => closeTab(t.id)), item('Close other tabs', 'stop', () => S.tabs.filter(x => x !== t && !x.pin).forEach(x => closeTab(x.id))), S.closed.length ? act('reopen', 'hist') : null]);
 }
 function sideMenu(b) {
   if (S.side) return toggleSide(); const others = S.tabs.filter(t => t.kind === 'web' && t.id !== S.active), c = cur();
-  pop(b, [h('h3', null, 'Mi kerüljön oldalra?'), c.kind === 'web' ? item('Ez az oldal', 'split', () => { const id = c.id; newTab(); dock(id); }) : null, ...others.map(t => h('button.row', { onclick: () => { closePops(); dock(t.id); } }, face(t), h('span', null, name(t)))), others.length || c.kind === 'web' ? h('hr') : null, ...S.favs.slice(0, 8).map(f => h('button.row', { onclick: () => { closePops(); newTab(f.url, { side: true, title: f.title, icon: f.icon }); } }, face({ guess: 1, ...f }), h('span', null, f.title)))], { kind: 'side' });
+  pop(b, [h('h3', null, 'What should go on the side?'), c.kind === 'web' ? item('The page in front', 'split', () => { const id = c.id; newTab(); dock(id); }) : null, ...others.map(t => h('button.row', { onclick: () => { closePops(); dock(t.id); } }, face(t), h('span', null, raw(name(t))))), others.length || c.kind === 'web' ? h('hr') : null, ...S.favs.slice(0, 8).map(f => h('button.row', { onclick: () => { closePops(); newTab(f.url, { side: true, title: f.title, icon: f.icon }); } }, face({ guess: 1, ...f }), h('span', null, raw(f.title))))], { kind: 'side' });
 }
 function dlKids() {
   const size = n => n > 1e9 ? (n / 1e9).toFixed(2) + ' GB' : n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.ceil(n / 1e3) + ' kB', l = [...S.dls.values()].reverse();
   const ctl = (d, a, n) => h('button.btn', { onclick: () => send('dl', { id: d.id, a, path: d.path }) }, n);
-  const rows = () => l.length ? l.map(d => h('div.row', null, h('div', { style: 'flex:1;min-width:0;display:grid;gap:5px' }, h('div', { style: 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, d.name), d.done || d.dead ? null : h('div.bar', null, h('i', { style: `width:${Math.max(0, d.pct)}%` })), h('div.dim', null, d.done ? `Kész · ${size(d.total)}` : d.dead ? 'Megszakadt' : `${size(d.got)} / ${d.total > 0 ? size(d.total) : '?'} · ${size(d.speed)}/s`)), ...(d.done ? [ctl(d, 'reveal', 'Mappa')] : d.dead ? [] : [ctl(d, d.paused ? 'resume' : 'pause', d.paused ? 'Folytat' : 'Szünet'), ctl(d, 'cancel', '✕')]))) : [h('p.dim', null, 'Ebben a munkamenetben még nem töltöttél le semmit.')];
-  return [h('h3', null, 'Letöltések'), ...rows(), h('hr'), act('dls', 'dl')];
+  const rows = () => l.length ? l.map(d => h('div.row', null, h('div', { style: 'flex:1;min-width:0;display:grid;gap:5px' }, h('div', { style: 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, d.name), d.done || d.dead ? null : h('div.bar', null, h('i', { style: `width:${Math.max(0, d.pct)}%` })), h('div.dim', null, d.done ? T`Done · ${size(d.total)}` : d.dead ? 'Interrupted' : `${size(d.got)} / ${d.total > 0 ? size(d.total) : '?'} · ${size(d.speed)}/s`)), ...(d.done ? [ctl(d, 'reveal', 'Folder')] : d.dead ? [] : [ctl(d, d.paused ? 'resume' : 'pause', d.paused ? 'Resume' : 'Pause'), ctl(d, 'cancel', '✕')]))) : [h('p.dim', null, 'You have not downloaded anything in this session yet.')];
+  return [h('h3', null, 'Downloads'), ...rows(), h('hr'), act('dls', 'dl')];
 }
 const dlMenu = b => pop(b, dlKids(), { kind: 'dl', width: 400 });
 function profileMenu(b) {
-  pop(b, [h('h3', null, S.incognito ? 'Privát ablak' : 'Profilok'), S.incognito ? h('p.dim', null, 'Bezáráskor az előzmények, sütik és űrlapadatok törlődnek. A letöltött fájlok megmaradnak.') : null,
-    ...S.profiles.map(p => h('button.row', { onclick: () => { closePops(); if (p.id !== S.profile || S.incognito) send('profile', { a: 'open', pid: p.id }); } }, avatarOf(p), h('span', null, p.name), p.id === S.profile && !S.incognito ? h('small', null, 'Ez az') : null)), h('hr'), item('Új profil', 'plus', () => profileForm()), act('incog', 'mask'), item('Profilok kezelése', 'gear', () => { S.page = 'Profilok'; openKind('settings'); redrawSettings(); })], { kind: 'profile', width: 280 });
+  pop(b, [h('h3', null, S.incognito ? 'Private window' : 'Profiles'), S.incognito ? h('p.dim', null, 'History, cookies and form data are erased when you close it. Downloaded files stay.') : null,
+    ...S.profiles.map(p => h('button.row', { onclick: () => { closePops(); if (p.id !== S.profile || S.incognito) send('profile', { a: 'open', pid: p.id }); } }, avatarOf(p), h('span', null, raw(p.name)), p.id === S.profile && !S.incognito ? h('small', null, 'This one') : null)), h('hr'), item('New profile', 'plus', () => profileForm()), act('incog', 'mask'), item('Manage profiles', 'gear', () => { S.page = 'Profiles'; openKind('settings'); redrawSettings(); })], { kind: 'profile', width: 280 });
 }
 const avatarOf = p => h('span.ava', { style: `--c:${p.color}` }, p.emoji);
 function profileForm(p = {}) {
   const EM = ['💎', '🦊', '🐉', '🎮', '🎨', '🚀', '🌸', '⚡', '🐸', '👾', '📚', '🎧'], CO = ['#7c9cff', '#ff7eb6', '#ffb020', '#3ddc97', '#b58cff', '#ff6b5e', '#38c6f4', '#a3a9bd']; let emoji = p.emoji || EM[S.profiles.length % 12], color = p.color || CO[S.profiles.length % 8];
-  const n = h('input.field', { value: p.name || '', placeholder: 'Profil neve', maxLength: 40 }), av = h('span.ava', { style: 'width:64px;height:64px;font-size:34px;margin:4px auto 12px' }), show = () => { av.textContent = emoji; av.style.setProperty('--c', color); };
+  const n = h('input.field', { value: p.name || '', placeholder: 'Profile name', maxLength: 40 }), av = h('span.ava', { style: 'width:64px;height:64px;font-size:34px;margin:4px auto 12px' }), show = () => { av.textContent = emoji; av.style.setProperty('--c', color); };
   const ok = () => { if (!n.value.trim()) return n.focus(); send('profile', { a: 'save', pid: p.id || '', name: n.value.trim(), emoji, color }); closePops(); }; n.onkeydown = e => { if (e.key === 'Enter') ok(); };
-  pop(null, [h('h3', null, p.id ? 'Profil szerkesztése' : 'Új profil'), av, n, h('div.btns', { style: 'justify-content:center' }, EM.map(x => h('button.btn', { style: 'padding:6px 9px', onclick: () => { emoji = x; show(); } }, x))), h('div.btns', { style: 'justify-content:center' }, CO.map(x => h('button.ava', { style: `--c:${x}`, 'aria-label': 'Szín ' + x, onclick: () => { color = x; show(); } }))), h('div.btns', null, h('button.btn', { onclick: closePops }, 'Mégse'), h('button.btn.go', { onclick: ok }, p.id ? 'Mentés' : 'Létrehozás'))], { kind: 'pform', center: true, width: 340 }); show(); n.focus();
+  pop(null, [h('h3', null, p.id ? 'Edit profile' : 'New profile'), av, n, h('div.btns', { style: 'justify-content:center' }, EM.map(x => h('button.btn', { style: 'padding:6px 9px', onclick: () => { emoji = x; show(); } }, x))), h('div.btns', { style: 'justify-content:center' }, CO.map(x => h('button.ava', { style: `--c:${x}`, 'aria-label': T`Color ${x}`, onclick: () => { color = x; show(); } }))), h('div.btns', null, h('button.btn', { onclick: closePops }, 'Cancel'), h('button.btn.go', { onclick: ok }, p.id ? 'Save' : 'Create'))], { kind: 'pform', center: true, width: 340 }); show(); n.focus();
 }
 function extMenu(b) {
-  if (S.incognito) return pop(b, [h('h3', null, 'Bővítmények'), h('p.dim', null, 'Privát ablakban a bővítmények ki vannak kapcsolva.')], { kind: 'ext', width: 300 });
+  if (S.incognito) return pop(b, [h('h3', null, 'Add-ons'), h('p.dim', null, 'Add-ons are turned off in private windows.')], { kind: 'ext', width: 300 });
   send('exts'); pop(b, extKids(), { kind: 'ext', width: 340 });
 }
 function extKids() {
   const l = S.exts, b = $('[data-b=ext]') || $('#toolbar');
-  return [h('h3', null, 'Bővítmények'), !l ? h('div.row', null, h('span.spin'), h('span', null, 'Betöltés…')) : l.length ? h('div.grid', null, l.filter(e => e.enabled).map(e => h('button.cell', { title: e.name, onclick: () => extOpen(b, e), oncontextmenu: v => { v.preventDefault(); if (e.options) { closePops(); newTab(e.options); } } }, e.icon ? h('img.fav', { src: e.icon, alt: '' }) : face({ title: e.name, url: '' }), h('span', null, e.name)))) : h('p.dim', null, 'Még nincs bővítményed. Chrome- és Firefox-kiegészítőt is telepíthetsz.'), h('hr'),
-    item('Chrome Web Store', 'plus', () => newTab('https://chromewebstore.google.com/')), item('Firefox-kiegészítők', 'plus', () => newTab('https://addons.mozilla.org/hu/firefox/')), item('Telepítés fájlból (.xpi, .crx, .zip)', 'dl', () => send('extFile')), item('Kezelés', 'gear', () => newTab('chrome://extensions/'))];
+  return [h('h3', null, 'Add-ons'), !l ? h('div.row', null, h('span.spin'), h('span', null, 'Loading…')) : l.length ? h('div.grid', null, l.filter(e => e.enabled).map(e => h('button.cell', { title: e.name, onclick: () => extOpen(b, e), oncontextmenu: v => { v.preventDefault(); if (e.options) { closePops(); newTab(e.options); } } }, e.icon ? h('img.fav', { src: e.icon, alt: '' }) : face({ title: e.name, url: '' }), h('span', null, raw(e.name))))) : h('p.dim', null, 'No add-ons yet. You can install them from both Chrome and Firefox.'), h('hr'),
+    item('Chrome Web Store', 'plus', () => newTab('https://chromewebstore.google.com/')), item('Firefox add-ons', 'plus', () => newTab('https://addons.mozilla.org/firefox/')), item('Install from file (.xpi, .crx, .zip)', 'dl', () => send('extFile')), item('Manage', 'gear', () => newTab('chrome://extensions/'))];
 }
 const SIZE = {}; // the last size of every add-on's window: next time it opens at that
 function extOpen(b, e) {
-  closePops(); if (!e.popup) return e.options ? newTab(e.options) : toast(`${e.name}: nincs saját ablaka, a háttérben dolgozik`);
+  closePops(); if (!e.popup) return e.options ? newTab(e.options) : toast(T`${e.name} has no window of its own, it works in the background`);
   const z = S.set.zoom, [w, hh] = SIZE[e.id] || [320, 240], show = () => { slot.classList.add('ready'); layout(); }; // the add-on's window is not enlarged with the interface
   const slot = h('div.slot', { style: `width:${w / z}px;height:${hh / z}px;display:grid;place-items:center;border-radius:10px;background:#fff2` }, h('span.spin')); pop(b, [slot], { kind: 'extpop' }); Object.assign(POP, { ext: -(S.win * 10) - 2, addon: e.id, show });
   const k = devicePixelRatio / z; send('popup', { url: e.popup, rect: { w: w * k, h: hh * k } }); setTimeout(show, 1200);
 }
 function xpiAsk(x) {
-  pop(null, [h('h3', null, `Telepíted? ${x.name}`), h('p.dim', null, `Verzió: ${x.version}. Ezeket kéri:`), h('p', null, x.perms.length ? x.perms.join(', ').replace('<all_urls>', 'minden webhely adatai') : 'Semmilyen külön engedélyt.'), ...x.notes.map(n => h('p', null, '⚠️ ' + n)), h('div.btns', null, h('button.btn', { onclick: closePops }, 'Mégse'), h('button.btn.go', { onclick: () => { closePops(); send('extLoad', { dir: x.dir }); } }, 'Telepítés'))], { kind: 'xpi', center: true, width: 420 });
+  pop(null, [h('h3', null, T`Install ${x.name}?`), h('p.dim', null, T`Version ${x.version}. It asks for:`), h('p', null, x.perms.length ? x.perms.join(', ').replace('<all_urls>', tr('the data of every website')) : 'No special permission.'), ...x.notes.map(n => h('p', null, '⚠️ ' + tr(n))), h('div.btns', null, h('button.btn', { onclick: closePops }, 'Cancel'), h('button.btn.go', { onclick: () => { closePops(); send('extLoad', { dir: x.dir }); } }, 'Install'))], { kind: 'xpi', center: true, width: 420 });
 }
 
 // ---------------------------------------------------------------- updates
@@ -455,24 +464,24 @@ const newer = (a, b) => { const [x, y] = [a, b].map(v => v.replace(/^v/, '').spl
 async function updateCheck(asked) {
   try {
     const r = await (await fetch(`https://api.github.com/repos/${REPO}/releases/latest`)).json(), a = r.assets?.find(a => a.name === (S.windows ? 'PrizmaSetup.exe' : 'prizma-linux-x64.tar.xz')), sha = /^sha256:([0-9a-f]{64})$/.exec(a?.digest)?.[1];
-    if (!sha || !newer(r.tag_name, S.version)) return asked && toast('A legfrissebb Prizmát használod ✓');
+    if (!sha || !newer(r.tag_name, S.version)) return asked && toast('You have the latest Prizma ✓');
     UP = { version: r.tag_name.replace(/^v/, ''), url: a.browser_download_url, sha, mb: Math.round(a.size / 1e6), text: (r.body || '').replace(/[*#`]/g, '').slice(0, 700) }; toolbar();
     if (asked || localStorage.seen !== UP.version && !popped()) updateAsk(); localStorage.seen = UP.version;
-  } catch { if (asked) toast('Most nem érem el a frissítéseket'); }
+  } catch { if (asked) toast('Updates cannot be reached right now'); }
 }
 function updateAsk() {
   const go = () => { closePops(); if (!S.updatable) return newTab(`https://github.com/${REPO}/releases/latest`); send('update', { a: 'get', url: UP.url, sha: UP.sha }); UP.pct = 0; updateShow(); };
   if (UP.ready || UP.pct >= 0) return updateShow();
-  pop(null, [h('h3', null, `Itt az új Prizma: ${UP.version}`), h('p', { style: 'white-space:pre-line' }, UP.text), h('div.btns', null, h('button.btn', { onclick: closePops }, 'Később'), h('button.btn.go', { onclick: go }, S.updatable ? `Frissítés (${UP.mb} MB)` : 'Letöltés'))], { kind: 'update', center: true, width: 400 });
+  pop(null, [h('h3', null, T`The new Prizma is here: ${UP.version}`), h('p', { style: 'white-space:pre-line' }, UP.text), h('div.btns', null, h('button.btn', { onclick: closePops }, 'Later'), h('button.btn.go', { onclick: go }, S.updatable ? T`Update (${UP.mb} MB)` : 'Download'))], { kind: 'update', center: true, width: 400 });
 }
 function updateShow() {
-  if (UP.ready) return pop(null, [h('h3', null, 'Az új verzió készen áll'), h('p', null, 'Újraindítás után már azt használod. Ha most nem jó, a következő bezáráskor magától települ.'), h('div.btns', null, h('button.btn', { onclick: closePops }, 'Majd bezáráskor'), h('button.btn.go', { onclick: () => send('update', { a: 'restart' }) }, 'Újraindítás most'))], { kind: 'updated', center: true, width: 380 });
-  pop(null, [h('h3', null, 'Az új verzió letöltése…'), h('div.row', null, h('div.bar', { style: 'flex:1' }, h('i', { style: `width:${UP.pct}%` }))), h('p.dim', null, 'Közben nyugodtan böngéssz tovább, szólok, ha kész.')], { kind: 'updating', center: true, width: 380 });
+  if (UP.ready) return pop(null, [h('h3', null, 'The new version is ready'), h('p', null, 'You will be using it after a restart. If now is not a good time, it installs itself when you next close the browser.'), h('div.btns', null, h('button.btn', { onclick: closePops }, 'When I close it'), h('button.btn.go', { onclick: () => send('update', { a: 'restart' }) }, 'Restart now'))], { kind: 'updated', center: true, width: 380 });
+  pop(null, [h('h3', null, 'Downloading the new version…'), h('div.row', null, h('div.bar', { style: 'flex:1' }, h('i', { style: `width:${UP.pct}%` }))), h('p.dim', null, 'Go on browsing, I will tell you when it is done.')], { kind: 'updating', center: true, width: 380 });
 }
 /** Add-ons that version 0.1 converted badly: the original has to be fetched again. The folder name is the add-on's id with _ for every sign. */
 function oldExts(list) {
   if (!list?.length) return; const id = f => f.replace(/^_(.{8})_(.{4})_(.{4})_(.{4})_(.{12})_$/, '{$1-$2-$3-$4-$5}').replace(/^([^_{]+)_/, '$1@').replace(/_/g, '.');
-  pop(null, [h('h3', null, 'Egy bővítményt újra kell telepíteni'), h('p', null, 'Az előző Prizma hibásan alakította át, ezért nem működött. Az új már jól kezeli, csak friss példány kell belőle.'), ...list.map(f => h('div.row', null, icon('ext'), h('span', null, id(f)), h('button.btn.go', { onclick: () => { closePops(); toast('Letöltöm és átalakítom…'); send('extGet', { url: `https://addons.mozilla.org/firefox/downloads/latest/${encodeURIComponent(id(f))}/latest.xpi` }); } }, 'Újratelepítés')))], { kind: 'oldext', center: true, width: 420 });
+  pop(null, [h('h3', null, 'An add-on has to be installed again'), h('p', null, 'The previous Prizma converted it badly, so it did not work. The new one handles it well, it only needs a fresh copy.'), ...list.map(f => h('div.row', null, icon('ext'), h('span', null, id(f)), h('button.btn.go', { onclick: () => { closePops(); toast('Downloading and converting…'); send('extGet', { url: `https://addons.mozilla.org/firefox/downloads/latest/${encodeURIComponent(id(f))}/latest.xpi` }); } }, 'Reinstall')))], { kind: 'oldext', center: true, width: 420 });
 }
 
 // ---------------------------------------------------------------- start page
@@ -480,24 +489,24 @@ let tick;
 function startPage() {
   const s = S.set, g = s.theme === 'goryon', kids = [];
   if (g) kids.push(goryonHero());
-  if (s.clock && !g) { const c = h('div.clock'); const f = () => c.textContent = new Date().toLocaleTimeString('hu', { hour: '2-digit', minute: '2-digit' }); f(); clearInterval(tick); tick = setInterval(f, 5000); kids.push(c); }
-  if (s.hello) { const H = new Date().getHours(), w = H < 5 ? 'Késő van' : H < 10 ? 'Jó reggelt' : H < 18 ? 'Szép napot' : 'Jó estét'; kids.push(h('div.hello', null, S.incognito ? 'Privát ablak: bezáráskor minden nyom eltűnik' : g ? 'LÁTLAK! 👀' : w + (s.name ? `, ${s.name}` : '') + '!')); }
-  if (s.finder) { const i = h('input', { placeholder: 'Mit keresel?', spellcheck: false, 'aria-label': 'Keresés' }), f = h('div.find.glass', null, icon('search'), i); wire(i, () => f); kids.push(f); }
-  if (s.tiles) kids.push(h('div.tiles', null, S.favs.map(f => h('button.tile', { title: f.url, onclick: e => e.ctrlKey ? newTab(f.url, { bg: true }) : go(f.url), oncontextmenu: e => { e.preventDefault(); pop(e, [item('Megnyitás oldalt', 'split', () => newTab(f.url, { side: true })), item(f.rail ? 'Levétel az oldalsávról' : 'Kitűzés az oldalsávra', 'pin', () => { f.rail = !f.rail; saveFavs(); }), item('Szerkesztés', 'edit', () => favForm(f)), item('Törlés', 'stop', () => { S.favs.splice(S.favs.indexOf(f), 1); saveFavs(); })]); } }, h('div.face.glass', null, face({ guess: 1, ...f })), h('span', null, f.title))), h('button.tile', { onclick: () => favForm() }, h('div.face.glass', null, icon('plus')), h('span', null, 'Új'))));
+  if (s.clock && !g) { const c = h('div.clock'); const f = () => c.textContent = new Date().toLocaleTimeString(S.lang, { hour: S.lang === 'en' ? 'numeric' : '2-digit', minute: '2-digit' }); f(); clearInterval(tick); tick = setInterval(f, 5000); kids.push(c); }
+  if (s.hello) { const H = new Date().getHours(), w = H < 5 ? 'It is late' : H < 10 ? 'Good morning' : H < 18 ? 'Have a nice day' : 'Good evening'; kids.push(h('div.hello', null, S.incognito ? 'Private window: every trace disappears when you close it' : g ? 'LÁTLAK! 👀' : tr(w) + (s.name ? `, ${s.name}` : '') + '!')); }
+  if (s.finder) { const i = h('input', { placeholder: 'What are you looking for?', spellcheck: false, 'aria-label': 'Search' }), f = h('div.find.glass', null, icon('search'), i); wire(i, () => f); kids.push(f); }
+  if (s.tiles) kids.push(h('div.tiles', null, S.favs.map(f => h('button.tile', { title: f.url, onclick: e => e.ctrlKey ? newTab(f.url, { bg: true }) : go(f.url), oncontextmenu: e => { e.preventDefault(); pop(e, [item('Open on the side', 'split', () => newTab(f.url, { side: true })), item(f.rail ? 'Remove from the sidebar' : 'Pin to the sidebar', 'pin', () => { f.rail = !f.rail; saveFavs(); }), item('Edit', 'edit', () => favForm(f)), item('Delete', 'stop', () => { S.favs.splice(S.favs.indexOf(f), 1); saveFavs(); })]); } }, h('div.face.glass', null, face({ guess: 1, ...f })), h('span', null, raw(f.title)))), h('button.tile', { onclick: () => favForm() }, h('div.face.glass', null, icon('plus')), h('span', null, 'New'))));
   return h('div.start', null, kids);
 }
 function favForm(f) {
-  const n = h('input.field', { value: f?.title || '', placeholder: 'Név' }), u = h('input.field', { value: f?.url || '', placeholder: 'https://…', style: 'margin-top:8px' });
+  const n = h('input.field', { value: f?.title || '', placeholder: 'Name' }), u = h('input.field', { value: f?.url || '', placeholder: 'https://…', style: 'margin-top:8px' });
   const ok = () => { if (!u.value.trim()) return u.focus(); const url = toUrl(u.value), o = { url, title: n.value.trim() || site(url), icon: f?.url === url ? f.icon : '' }; f ? Object.assign(f, o) : S.favs.push(o); closePops(); saveFavs(); };
-  pop(null, [h('h3', null, f ? 'Csempe szerkesztése' : 'Új csempe'), n, u, h('div.btns', null, h('button.btn', { onclick: closePops }, 'Mégse'), h('button.btn.go', { onclick: ok }, 'Mentés'))], { kind: 'fav', center: true, width: 340 }); u.onkeydown = n.onkeydown = e => { if (e.key === 'Enter') ok(); }; n.focus();
+  pop(null, [h('h3', null, f ? 'Edit tile' : 'New tile'), n, u, h('div.btns', null, h('button.btn', { onclick: closePops }, 'Cancel'), h('button.btn.go', { onclick: ok }, 'Save'))], { kind: 'fav', center: true, width: 340 }); u.onkeydown = n.onkeydown = e => { if (e.key === 'Enter') ok(); }; n.focus();
 }
 
 // ---------------------------------------------------------------- settings page
-const redrawSettings = () => { for (const p of $$('.pane')) if ($('.set', p)) { const y = $('.set > div', p).scrollTop; p.dataset.key = ''; drawPanes(); $('.set > div', p).scrollTop = y; } };
+const redrawSettings = () => { for (const p of $$('.pane')) if ($('.set, .hi', p)) { const y = $('.set > div', p)?.scrollTop; p.dataset.key = ''; drawPanes(); if (y) $('.set > div', p).scrollTop = y; } };
 function settingsPage() {
   const sec = SCHEMA.find(s => s[0] === S.page) || SCHEMA[0];
-  return h('div.set', null, h('nav.glass', null, h('h2', null, 'Beállítások'), SCHEMA.map(s => h('button.row' + (s === sec ? '.sel' : ''), { onclick: () => { S.page = s[0]; redrawSettings(); } }, icon(s[1]), h('span', null, s[0])))),
-    h('div.glass', null, h('h2', null, sec[0]), sec[2].filter(i => !i.hide).map(i => h('div.opt' + (i.tall || i.type === 'theme' ? '.tall' : ''), null, i.n ? h('div.lab', null, i.n, i.s ? h('small', null, i.s) : null) : '', control(i))), sec[2].some(i => i.k) ? h('div.btns', { style: 'justify-content:flex-start;padding:18px 0 0' }, h('button.btn', { onclick: () => { for (const i of sec[2]) if (i.k) S.set[i.k] = structuredClone(i.d); persist(); apply(); redrawSettings(); } }, 'Alaphelyzet')) : ''));
+  return h('div.set', null, h('nav.glass', null, h('h2', null, 'Settings'), SCHEMA.map(s => h('button.row' + (s === sec ? '.sel' : ''), { onclick: () => { S.page = s[0]; redrawSettings(); } }, icon(s[1]), h('span', null, s[0])))),
+    h('div.glass', null, h('h2', null, sec[0]), sec[2].filter(i => !i.hide).map(i => h('div.opt' + (i.tall || i.type === 'theme' ? '.tall' : ''), null, i.n ? h('div.lab', null, i.n, i.s ? h('small', null, i.s) : null) : '', control(i))), sec[2].some(i => i.k) ? h('div.btns', { style: 'justify-content:flex-start;padding:18px 0 0' }, h('button.btn', { onclick: () => { for (const i of sec[2]) if (i.k) S.set[i.k] = structuredClone(i.d); persist(); apply(); redrawSettings(); } }, 'Reset')) : ''));
 }
 function control(i) {
   const v = S.set[i.k];
@@ -507,27 +516,52 @@ function control(i) {
   if (i.type === 'color') return h('input', { type: 'color', value: v, 'aria-label': i.n, oninput: e => setOpt(i.k, e.target.value) });
   if (i.type === 'text') return h('input.field', { value: v, placeholder: i.ph || '', style: 'max-width:280px', onchange: e => setOpt(i.k, e.target.value.trim()) });
   if (i.type === 'css') return h('textarea.field', { value: v, spellcheck: false, placeholder: '.tab { border-radius: 0 }', oninput: debounce(e => setOpt('css', e.target.value), 400) });
-  if (i.type === 'theme') return h('div.themes', null, Object.entries({ ...THEMES, ...(S.set.unlocked ? { goryon: 'GORYON' } : {}) }).map(([k, n]) => h('button.theme' + (k === v ? '.on' : ''), { 'data-theme': k, onclick: () => { setOpt('theme', k); redrawSettings(); } }, n)), S.set.unlocked ? null : h('button.theme.lock', { onclick: () => { S.page = 'Kód'; redrawSettings(); } }, '??? 🔒'));
+  if (i.type === 'theme') return h('div.themes', null, Object.entries({ ...THEMES, ...(S.set.unlocked ? { goryon: 'GORYON' } : {}) }).map(([k, n]) => h('button.theme' + (k === v ? '.on' : ''), { 'data-theme': k, onclick: () => { setOpt('theme', k); redrawSettings(); } }, n)), S.set.unlocked ? null : h('button.theme.lock', { onclick: () => { S.page = 'Code'; redrawSettings(); } }, '??? 🔒'));
   if (i.type === 'wall') {
     const set = w => { setOpt('wall', w); redrawSettings(); }, G = ['linear-gradient(135deg,#0f2027,#2c5364)', 'linear-gradient(135deg,#1d1135,#e94057 60%,#f27121)', 'linear-gradient(160deg,#a1c4fd,#c2e9fb)', 'linear-gradient(135deg,#0b0b0f,#0b0b0f)', 'conic-gradient(from 200deg at 50% 60%,#12c2e9,#c471ed,#f64f59,#12c2e9)'];
     const file = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async e => { const f = e.target.files[0]; if (!f) return; const b = await createImageBitmap(f), k = Math.min(1, 2560 / b.width), c = new OffscreenCanvas(b.width * k, b.height * k); c.getContext('2d').drawImage(b, 0, 0, c.width, c.height); const fr = new FileReader(); fr.onload = () => { S.wallpaper = fr.result; store('wallpaper', S.wallpaper); set('img'); }; fr.readAsDataURL(await c.convertToBlob({ type: 'image/webp', quality: .86 })); } });
-    return h('div', null, h('div.themes', null, h('button.theme' + (v ? '' : '.on'), { 'data-theme': S.set.theme, onclick: () => set('') }, 'A téma mozgó háttere'), G.map(g => h('button.theme' + (v === g ? '.on' : ''), { style: `background:${g}`, 'aria-label': 'Színátmenet', onclick: () => set(g) })), S.wallpaper ? h('button.theme' + (v === 'img' ? '.on' : ''), { style: `background:center/cover url("${S.wallpaper}")`, onclick: () => set('img') }, 'Saját kép') : null), h('div.btns', { style: 'justify-content:flex-start;padding:10px 0 0' }, file, h('button.btn', { onclick: () => file.click() }, 'Kép kiválasztása…'), h('input.field', { style: 'width:300px', placeholder: 'vagy bármilyen CSS háttér: linear-gradient(…)', onchange: e => CSS.supports('background', e.target.value) ? set(e.target.value) : toast('Ezt a hátteret nem értem') })));
+    return h('div', null, h('div.themes', null, h('button.theme' + (v ? '' : '.on'), { 'data-theme': S.set.theme, onclick: () => set('') }, 'The theme’s moving background'), G.map(g => h('button.theme' + (v === g ? '.on' : ''), { style: `background:${g}`, 'aria-label': 'Gradient', onclick: () => set(g) })), S.wallpaper ? h('button.theme' + (v === 'img' ? '.on' : ''), { style: `background:center/cover url("${S.wallpaper}")`, onclick: () => set('img') }, 'My picture') : null), h('div.btns', { style: 'justify-content:flex-start;padding:10px 0 0' }, file, h('button.btn', { onclick: () => file.click() }, 'Choose a picture…'), h('input.field', { style: 'width:300px', placeholder: 'or any CSS background: linear-gradient(…)', onchange: e => CSS.supports('background', e.target.value) ? set(e.target.value) : toast('I do not understand this background') })));
   }
-  if (i.type === 'bar') { const c = h('div.chips', null, S.set.bar.map(b => h('button' + (S.set.off.includes(b) ? '.off' : ''), { onclick: () => { if (b === 'omni' || b === 'menu') return toast('Ez mindig látszik, hogy ne zárd ki magad'); setOpt('off', S.set.off.includes(b) ? S.set.off.filter(x => x !== b) : [...S.set.off, b]); redrawSettings(); } }, b === 'omni' ? icon('search') : b === 'profile' ? icon('user') : icon(b), BUTTONS[b][0].split(':')[0]))); sortable(c, 'button', (a, b) => { const l = [...S.set.bar]; l.splice(b, 0, ...l.splice(a, 1)); setOpt('bar', l); redrawSettings(); }); return c; }
-  if (i.type === 'keys') return h('div', null, Object.entries(ACT).map(([a, [n, d]]) => h('div.opt', null, h('div.lab', null, n), h('button', { title: 'Kattints, majd nyomd le az új billentyűket', onclick: e => record(e.currentTarget, a) }, h('kbd', null, keyName(S.set.keys[a] ?? d) || 'nincs')))));
-  if (i.type === 'profiles') return h('div', null, S.profiles.map(p => h('div.opt', null, avatarOf(p), h('div.lab', null, p.name, p.id === S.profile ? h('small', null, 'Most ezt használod') : null), h('button.btn', { onclick: () => profileForm(p) }, 'Szerkesztés'), p.id === S.profile ? '' : [h('button.btn', { onclick: () => send('profile', { a: 'open', pid: p.id }) }, 'Megnyitás'), h('button.btn', { onclick: () => pop(null, [h('h3', null, `Törlöd ezt a profilt: ${p.name}?`), h('p', null, 'Az összes jelszava, sütije, előzménye, bővítménye és átszabott oldala végleg törlődik. Ezt nem lehet visszavonni.'), h('div.btns', null, h('button.btn', { onclick: closePops }, 'Mégse'), h('button.btn.go', { onclick: () => { closePops(); send('profile', { a: 'delete', pid: p.id }); } }, 'Végleges törlés'))], { center: true, width: 380 }) }, 'Törlés')])), h('div.btns', { style: 'justify-content:flex-start;padding:14px 0' }, h('button.btn.go', { onclick: () => profileForm() }, '+ Új profil')));
+  if (i.type === 'bar') { const c = h('div.chips', null, S.set.bar.map(b => h('button' + (S.set.off.includes(b) ? '.off' : ''), { onclick: () => { if (b === 'omni' || b === 'menu') return toast('This one is always visible, so you cannot lock yourself out'); setOpt('off', S.set.off.includes(b) ? S.set.off.filter(x => x !== b) : [...S.set.off, b]); redrawSettings(); } }, b === 'omni' ? icon('search') : b === 'profile' ? icon('user') : icon(b), tr(BUTTONS[b][0]).split(':')[0]))); sortable(c, 'button', (a, b) => { const l = [...S.set.bar]; l.splice(b, 0, ...l.splice(a, 1)); setOpt('bar', l); redrawSettings(); }); return c; }
+  if (i.type === 'keys') return h('div', null, Object.entries(ACT).map(([a, [n, d]]) => h('div.opt', null, h('div.lab', null, n), h('button', { title: 'Click, then press the new keys', onclick: e => record(e.currentTarget, a) }, h('kbd', null, keyName(S.set.keys[a] ?? d) || 'none')))));
+  if (i.type === 'profiles') return h('div', null, S.profiles.map(p => h('div.opt', null, avatarOf(p), h('div.lab', null, raw(p.name), p.id === S.profile ? h('small', null, 'You are using this one now') : null), h('button.btn', { onclick: () => profileForm(p) }, 'Edit'), p.id === S.profile ? '' : [h('button.btn', { onclick: () => send('profile', { a: 'open', pid: p.id }) }, 'Open'), h('button.btn', { onclick: () => pop(null, [h('h3', null, T`Delete this profile: ${p.name}?`), h('p', null, 'All of its passwords, cookies, history, add-ons and reshaped pages are erased for good. This cannot be undone.'), h('div.btns', null, h('button.btn', { onclick: closePops }, 'Cancel'), h('button.btn.go', { onclick: () => { closePops(); send('profile', { a: 'delete', pid: p.id }); } }, 'Delete for good'))], { center: true, width: 380 }) }, 'Delete')])), h('div.btns', { style: 'justify-content:flex-start;padding:14px 0' }, h('button.btn.go', { onclick: () => profileForm() }, '+ New profile')));
   if (i.type === 'friends') return friendsSettings();
-  if (i.type === 'io') { const t = h('textarea.field', { spellcheck: false, value: JSON.stringify(S.set, null, 1) }); return h('div', null, t, h('div.btns', { style: 'padding:8px 0' }, h('button.btn', { onclick: () => { t.select(); document.execCommand('copy'); toast('Vágólapra másolva'); } }, 'Másolás'), h('button.btn.go', { onclick: () => { try { S.set = clean(JSON.parse(t.value)); persist(); apply(); redrawSettings(); toast('Beállítások betöltve'); } catch { toast('Ez nem érvényes beállításfájl'); } } }, 'Betöltés'))); }
-  if (i.type === 'engine') return h('button.btn', { onclick: () => newTab('chrome://settings/') }, 'Megnyitás');
-  if (i.type === 'secret') { const f = h('input.field', { placeholder: 'Kód…', style: 'font-size:22px;text-align:center;letter-spacing:.12em;padding:16px', spellcheck: false, 'aria-label': 'Kód' }); const go = () => { if (f.value.trim().toLowerCase() === 'goryon') unlock(); else { f.animate([{ translate: '-9px' }, { translate: '9px' }, { translate: '-5px' }, { translate: '0' }], 260); toast('Ez a kód nem nyit semmit 🤔'); } }; f.onkeydown = e => { if (e.key === 'Enter') go(); }; return h('div', null, f, h('div.btns', { style: 'padding:12px 0' }, h('button.btn.go', { onclick: go }, 'Beváltás'))); }
+  if (i.type === 'io') { const t = h('textarea.field', { spellcheck: false, value: JSON.stringify(S.set, null, 1) }); return h('div', null, t, h('div.btns', { style: 'padding:8px 0' }, h('button.btn', { onclick: () => { t.select(); document.execCommand('copy'); toast('Copied to the clipboard'); } }, 'Copy'), h('button.btn.go', { onclick: () => { try { S.set = clean(JSON.parse(t.value)); persist(); apply(); redrawSettings(); toast('Settings loaded'); } catch { toast('This is not a valid settings file'); } } }, 'Load'))); }
+  if (i.type === 'lang') return langs();
+  if (i.type === 'intro') return h('button.btn', { onclick: () => { introAt = 0; openKind('intro'); redrawSettings(); } }, 'Open');
+  if (i.type === 'engine') return h('button.btn', { onclick: () => newTab('chrome://settings/') }, 'Open');
+  if (i.type === 'secret') { const f = h('input.field', { placeholder: 'Code…', style: 'font-size:22px;text-align:center;letter-spacing:.12em;padding:16px', spellcheck: false, 'aria-label': 'Code' }); const go = () => { if (f.value.trim().toLowerCase() === 'goryon') unlock(); else { f.animate([{ translate: '-9px' }, { translate: '9px' }, { translate: '-5px' }, { translate: '0' }], 260); toast('This code does not open anything 🤔'); } }; f.onkeydown = e => { if (e.key === 'Enter') go(); }; return h('div', null, f, h('div.btns', { style: 'padding:12px 0' }, h('button.btn.go', { onclick: go }, 'Redeem'))); }
   return '';
 }
 /** Keeps only known settings of the right type, so a bad import cannot break the interface. */
-const clean = o => { const r = { ...structuredClone(DEF), unlocked: !!o?.unlocked }; for (const k in DEF) if (o && typeof o[k] === typeof DEF[k] && Array.isArray(o[k]) === Array.isArray(DEF[k]) && o[k] !== null) r[k] = o[k]; if (r.startup === 'restore') r.startup = 'start'; /* the default until 1.2 */ for (const b in BUTTONS) if (!r.bar.includes(b)) r.bar.splice(r.bar.indexOf('profile'), 0, b); if (r.theme === 'goryon' && !r.unlocked) r.theme = 'aurora'; return r; };
+const clean = o => { const r = { ...structuredClone(DEF), unlocked: !!o?.unlocked, intro: !!o?.intro }; for (const k in DEF) if (o && typeof o[k] === typeof DEF[k] && Array.isArray(o[k]) === Array.isArray(DEF[k]) && o[k] !== null) r[k] = o[k]; if (r.startup === 'restore') r.startup = 'start'; /* the default until 1.2 */ for (const b in BUTTONS) if (!r.bar.includes(b)) r.bar.splice(r.bar.indexOf('profile'), 0, b); if (r.theme === 'goryon' && !r.unlocked) r.theme = 'aurora'; return r; };
 function record(btn, a) {
-  const k = $('kbd', btn); k.classList.add('rec'); k.textContent = 'Nyomd le…'; send('keys', { list: [] });
-  const f = e => { e.preventDefault(); e.stopPropagation(); if (['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return; removeEventListener('keydown', f, true); const base = e.code.replace(/^(Key|Digit)/, '').replace(/^Arrow/, '').replace('Comma', ',').toLowerCase(), mods = (e.ctrlKey ? 'ctrl+' : '') + (e.altKey ? 'alt+' : '') + (e.shiftKey ? 'shift+' : ''); if (base !== 'escape') { if (e.ctrlKey && e.altKey) toast('A Ctrl + Alt az AltGr-rel ütközne'); else if (!/^([a-z0-9,]|f\d+|tab|left|right)$/.test(base) || (!mods && !/^f\d/.test(base))) toast('Kell hozzá Ctrl vagy Alt, vagy egy F-billentyű'); else { const c = mods + base; for (const o in ACT) if (o !== a && (S.set.keys[o] ?? ACT[o][1]) === c) S.set.keys[o] = ''; S.set.keys[a] = c; persist(); } } syncKeys(); redrawSettings(); };
+  const k = $('kbd', btn); k.classList.add('rec'); k.textContent = tr('Press it…'); send('keys', { list: [] });
+  const f = e => { e.preventDefault(); e.stopPropagation(); if (['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return; removeEventListener('keydown', f, true); const base = e.code.replace(/^(Key|Digit)/, '').replace(/^Arrow/, '').replace('Comma', ',').toLowerCase(), mods = (e.ctrlKey ? 'ctrl+' : '') + (e.altKey ? 'alt+' : '') + (e.shiftKey ? 'shift+' : ''); if (base !== 'escape') { if (e.ctrlKey && e.altKey) toast('Ctrl + Alt would clash with AltGr'); else if (!/^([a-z0-9,]|f\d+|tab|left|right)$/.test(base) || (!mods && !/^f\d/.test(base))) toast('It needs Ctrl or Alt, or a function key'); else { const c = mods + base; for (const o in ACT) if (o !== a && (S.set.keys[o] ?? ACT[o][1]) === c) S.set.keys[o] = ''; S.set.keys[a] = c; persist(); } } syncKeys(); redrawSettings(); };
   addEventListener('keydown', f, true);
+}
+
+// ---------------------------------------------------------------- languages and the introduction
+const LANGS = { en: 'English', hu: 'Magyar', de: 'Deutsch', es: 'Español', fr: 'Français' };
+const langs = () => h('div.seg', null, Object.entries(LANGS).map(([k, n]) => h('button' + (k === S.lang ? '.on' : ''), { lang: k, onclick: () => send('lang', { code: k }) }, n)));
+function speak(m) {
+  S.lang = document.documentElement.lang = m.lang; DICT = m.dict; for (const [e, a, s] of STATIC) e.setAttribute(a, tr(s));
+  const wc = (a, i, t) => h('button', { title: t, onclick: () => send('win', { a }) }, icon(i)); $('#winctl').replaceChildren(wc('min', 'min', 'Minimize'), wc('max', 'max', 'Maximize'), wc('close', 'stop', 'Close')); askBounds();
+}
+/** Shown once in every profile. The first two steps fill the window; from the third on the browser itself is around it, so what is chosen there shows at once. */
+let introAt = 0, introWas = -1;
+function introPage() {
+  const opt = k => { const i = ITEMS.find(i => i.k === k); return h('div.opt' + (i.type === 'theme' ? '.tall' : ''), null, h('div.lab', null, i.n, i.s ? h('small', null, i.s) : null), control(i)); };
+  const card = (ic, n, t) => h('div.glass', null, icon(ic), h('h3', null, n), h('p', null, t)), go = n => { introAt = n; redrawSettings(); };
+  const steps = [
+    () => [h('img.prism', { src: 'logo.svg', alt: '' }), h('h1', null, 'Welcome to Prizma'), h('p', null, 'A browser made of glass, shaped by you.'), langs()],
+    () => [h('h1', null, 'Make it yours'), h('p', null, 'Click on what you like, it changes right away.'), h('div.glass', null, ['theme', 'mode', 'yt'].map(opt))],
+    () => [h('h1', null, 'Your place, your order'), h('p', null, 'Where should the tabs be, and what should I call you?'), h('div.glass', null, ['tabs', 'rail', 'name'].map(opt))],
+    () => [h('h1', null, 'Four things worth trying'), h('div.cards', null, card('edit', 'Reshape any page', T`Press ${keyName(S.set.keys.edit ?? ACT.edit[1])}, then move, recolor, paint over or replace anything on a website. It stays that way.`), card('ext', 'Chrome and Firefox add-ons', 'Both stores work: open an add-on’s page and install it with one click.'),
+      card('split', 'Two pages at once', 'Pin sites to the sidebar and they open next to the page you are on.'), card('friends', 'Browse together', 'Invite a friend: they see your tab live, and can click in it too if you let them.'))],
+  ], end = introAt === steps.length - 1, done = () => closeTab(S.tabs.find(t => t.kind === 'intro').id), fresh = introAt !== introWas; introWas = introAt;
+  const next = h('button.btn.go', { onclick: () => end ? done() : go(introAt + 1) }, end ? 'Start browsing' : 'Next'); if (fresh) setTimeout(() => { send('focus', {}); next.focus(); }, 60);
+  return h('div.hi' + (fresh ? '.new' : ''), null, h('div.drag'), steps[introAt](), h('div.foot', null, h('button.btn', { onclick: () => introAt ? go(introAt - 1) : done() }, introAt ? 'Back' : 'Skip'), h('span', { 'aria-hidden': true }, steps.map((_, i) => h('i' + (i === introAt ? '.on' : '')))), next));
 }
 
 // ---------------------------------------------------------------- GORYON
@@ -549,16 +583,19 @@ function unlock() {
 // ---------------------------------------------------------------- events from the Rust side
 const ON = {
   init(m) {
+    speak(m);
     Object.assign(S, { win: m.win, first: m.first && !m.incognito, incognito: m.incognito, profile: m.profile, profiles: m.profiles, version: m.version, windows: m.windows, updatable: m.updatable, wallpaper: m.wallpaper || '', hist: m.history || [] }); LOGO = m.logo; FACE = m.face; S.set = clean(m.settings);
-    S.favs = m.favs || [['https://www.youtube.com/', 'YouTube', 1], ['https://www.google.com/', 'Google'], ['https://mail.google.com/', 'Gmail'], ['https://discord.com/app', 'Discord', 1], ['https://hu.wikipedia.org/', 'Wikipédia', 1], ['https://github.com/', 'GitHub']].map(([url, title, r]) => ({ url, title, rail: !!r }));
+    S.favs = m.favs || [['https://www.youtube.com/', 'YouTube', 1], ['https://www.google.com/', 'Google'], ['https://mail.google.com/', 'Gmail'], ['https://discord.com/app', 'Discord', 1], [`https://${S.lang}.wikipedia.org/`, 'Wikipedia', 1], ['https://github.com/', 'GitHub']].map(([url, title, r]) => ({ url, title, rail: !!r }));
     document.body.classList.toggle('incognito', S.incognito); document.documentElement.classList.toggle('incognito', S.incognito);
-    $('#plus').append(icon('plus')); $('#plus').onclick = () => newTab(); const wc = (a, i, t) => h('button', { title: t, onclick: () => send('win', { a }) }, icon(i)); $('#winctl').append(wc('min', 'min', 'Kis méret'), wc('max', 'max', 'Teljes méret'), wc('close', 'stop', 'Bezárás'));
+    $('#plus').append(icon('plus')); $('#plus').onclick = () => newTab();
     $('#tabbar').ondblclick = e => e.target.closest('.tab,button') || send('win', { a: 'max' });
     apply(); const old = m.session?.tabs || []; let on;
     if (S.set.startup === 'tabs' && !m.incognito) for (const t of old) { const n = newTab(t.url, { ...t, lazy: true }); if (t.on) on = n.id; } else if (!m.incognito) S.closed = old.map((t, at) => ({ ...t, at })); // the last ones come back like any closed tab
     if (m.url) newTab(toUrl(m.url)); else if (S.tabs.length) activate(on || S.tabs[0].id); else if (S.set.startup === 'url' && S.set.homeUrl && !m.incognito) newTab(toUrl(S.set.homeUrl)); else newTab();
+    if (S.first && !S.set.intro && !m.url) openKind('intro');
     friendsStart(m.friends); if (S.first) { setTimeout(updateCheck, 8e3); setInterval(updateCheck, 6 * 36e5); setTimeout(oldExts, 1500, m.oldExts); } setTimeout(send, 2500, 'exts');
   },
+  lang(m) { speak(m); if (R) R.view = roomView(); for (const t of S.tabs) if (t.el) t.el.key = ''; for (const p of $$('.pane')) p.dataset.key = ''; apply(); drawTabs(); drawPanes(); send('title', { text: name(cur()) + ' – Prizma' }); },
   tab(m) {
     const t = tabOf(m.id); if (!t) return; const { t: _, id, ...o } = m;
     if (S.set.theme === 'goryon' && isYT(o.url ?? t.url)) delete o.icon; // the theme's own icon: it would stay in the favourites and the history
@@ -589,10 +626,10 @@ const ON = {
     SIZE[POP.addon] = [m.w, m.h]; s.style.width = m.w / z + 'px'; s.style.height = Math.min(m.h / z, innerHeight - 140) + 'px'; p.style.left = Math.max(12, Math.min(innerWidth - p.offsetWidth - 12, p.offsetLeft)) + 'px';
     clearTimeout(POP.t); POP.t = setTimeout(POP.show, 60); layout(); // it grows in steps while it loads
   },
-  dl(m) { const fresh = !S.dls.has(m.id), was = S.dls.get(m.id); S.dls.set(m.id, m); if (fresh && !m.done && m.name) toast('Letöltés: ' + m.name); if (m.done && !was?.done) toast('Kész: ' + m.name); const b = $('[data-b=dl]'); if (b) { const busy = [...S.dls.values()].some(d => !d.done && !d.dead); b.replaceChildren(icon('dl'), busy ? h('span.badge') : ''); } refill('dl', dlKids); },
+  dl(m) { const fresh = !S.dls.has(m.id), was = S.dls.get(m.id); S.dls.set(m.id, m); if (fresh && !m.done && m.name) toast(T`Downloading: ${m.name}`); if (m.done && !was?.done) toast(T`Done: ${m.name}`); const b = $('[data-b=dl]'); if (b) { const busy = [...S.dls.values()].some(d => !d.done && !d.dead); b.replaceChildren(icon('dl'), busy ? h('span.badge') : ''); } refill('dl', dlKids); },
   toast(m) { toast(m.text); },
   update(m) {
-    if (m.error) { delete UP.pct; if (/^updat/.test(POP.kind)) closePops(); return toast('A frissítés nem sikerült: ' + m.error); }
+    if (m.error) { delete UP.pct; if (/^updat/.test(POP.kind)) closePops(); return toast(T`The update did not work: ${tr(m.error)}`); }
     if (m.ready) { UP.ready = true; return updateShow(); } UP.pct = Math.max(0, m.pct); const i = POP.kind === 'updating' && $('.pop .bar i'); if (i) i.style.width = UP.pct + '%';
   },
   friends(m) { friendsStart(m.data, true); },

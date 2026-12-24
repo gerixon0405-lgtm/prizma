@@ -12,7 +12,7 @@ nice cargo +1.98.1 xwin build --release --lib --target $T
 CEF=$(ls -d target/cef/*/cef_windows_x86_64 | tail -1); D=target/dist/Prizma; SETUP=target/setup/$T/release/prizma-setup.exe
 rm -rf $D; mkdir -p $D/locales
 cp $CEF/{libcef,chrome_elf,d3dcompiler_47,dxcompiler,vk_swiftshader,vulkan-1}.dll $CEF/{vk_swiftshader_icd.json,icudtl.dat,resources.pak,chrome_100_percent.pak,chrome_200_percent.pak,v8_context_snapshot.bin,CREDITS.html} $D/
-cp $CEF/locales/{hu,en-US}*.pak $D/locales/
+cp $CEF/locales/{en-US,hu,de,es,fr}*.pak $D/locales/
 cp target/$T/release/prizma.dll $D/
 cp $CEF/bootstrap.exe $D/prizma.exe # CEF's sandbox launcher: loads the .dll of the same name
 ${WINE:-wine} $SETUP --stamp $D/prizma.exe

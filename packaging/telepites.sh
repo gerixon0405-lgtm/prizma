@@ -1,13 +1,14 @@
 #!/bin/bash
-# A Prizma telepítése a saját fiókodba:              ./telepites.sh
-# Eltávolítás (a profilok megmaradnak):              ./telepites.sh --remove
-# Ezt futtatja a böngésző is, amikor frissíti magát: ./telepites.sh --update [--restart]
+# Installs Prizma for your own account:       ./telepites.sh
+# Removes it (your profiles stay):            ./telepites.sh --remove
+# The browser runs this to update itself:     ./telepites.sh --update [--restart]
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"; APP="${HOME:?}/.local/opt/prizma"; DATA="${XDG_DATA_HOME:-$HOME/.local/share}"; ICON="$DATA/icons/hicolor/256x256/apps/prizma.png"
+say() { case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in hu*) echo "$2" ;; *) echo "$1" ;; esac; }
 running() { local e; for e in /proc/[0-9]*/exe; do [ "$(readlink "$e" 2>/dev/null)" = "$APP/prizma" ] && return 0; done; return 1; }
 if [ "${1:-}" = --update ]; then for _ in $(seq 300); do running || break; sleep .2; done; fi
-if running; then echo "A Prizma éppen fut. Zárd be, majd próbáld újra."; exit 1; fi
-if [ "${1:-}" = --remove ]; then rm -rf "$APP"; rm -f "$HOME/.local/bin/prizma" "$DATA/applications/prizma.desktop" "$ICON"; echo "Eltávolítva. A profiljaid itt maradtak: $DATA/prizma"; exit; fi
+if running; then say "Prizma is running. Close it, then try again." "A Prizma éppen fut. Zárd be, majd próbáld újra."; exit 1; fi
+if [ "${1:-}" = --remove ]; then rm -rf "$APP"; rm -f "$HOME/.local/bin/prizma" "$DATA/applications/prizma.desktop" "$ICON"; say "Removed. Your profiles are still here: $DATA/prizma" "Eltávolítva. A profiljaid itt maradtak: $DATA/prizma"; exit; fi
 mkdir -p "$HOME/.local/opt" "$HOME/.local/bin" "$DATA/applications" "$(dirname "$ICON")"
 if [ "$HERE" != "$APP.uj" ]; then rm -rf "$APP.uj"; cp -r "$HERE" "$APP.uj"; fi
 # whole folders are swapped, so a failure never leaves half a browser behind
@@ -19,7 +20,11 @@ cat > "$DATA/applications/prizma.desktop" <<D
 [Desktop Entry]
 Type=Application
 Name=Prizma
-GenericName=Webböngésző
+GenericName=Web Browser
+GenericName[hu]=Webböngésző
+GenericName[de]=Webbrowser
+GenericName[es]=Navegador web
+GenericName[fr]=Navigateur web
 Exec="$APP/prizma" %U
 Icon=$APP/prizma.png
 StartupWMClass=prizma
@@ -28,9 +33,13 @@ MimeType=text/html;x-scheme-handler/http;x-scheme-handler/https;
 Actions=privat;
 
 [Desktop Action privat]
-Name=Privát ablak
+Name=Private window
+Name[hu]=Privát ablak
+Name[de]=Privates Fenster
+Name[es]=Ventana privada
+Name[fr]=Fenêtre privée
 Exec="$APP/prizma" --prizma-incognito
 D
 update-desktop-database "$DATA/applications" 2>/dev/null || true
 if [ "${2:-}" = --restart ]; then exec "$APP/prizma"; fi
-echo "Kész. Keresd a Prizmát az alkalmazások között, vagy indítsd így: prizma"
+say "Done. Look for Prizma among your applications, or start it with: prizma" "Kész. Keresd a Prizmát az alkalmazások között, vagy indítsd így: prizma"

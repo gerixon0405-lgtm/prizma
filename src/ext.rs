@@ -1,4 +1,5 @@
 //! Turns a Firefox .xpi (or a .crx/.zip) into an unpacked extension Chromium can load.
+use crate::lang::{self, tr1};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::{fs, io::Cursor, path::{Path, PathBuf}};
@@ -38,18 +39,18 @@ pub fn unpacked_id(dir: &Path) -> String {
 }
 
 pub fn prepare(archive: &Path, root: &Path) -> Result<Value, String> {
-    let err = |e: &dyn std::fmt::Display| format!("Nem sikerült kibontani: {e}");
+    let err = |e: &dyn std::fmt::Display| tr1("It could not be unpacked: {0}", e);
     let mut bytes = fs::read(archive).map_err(|e| err(&e))?;
     if bytes.starts_with(b"Cr24") && bytes.len() > 12 {
         let skip = 12 + u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
-        bytes = bytes.get(skip..).ok_or("Hibás .crx fájl")?.to_vec();
+        bytes = bytes.get(skip..).ok_or("Damaged .crx file")?.to_vec();
     }
     let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| err(&e))?;
     let tmp = root.join("tmp");
     let _ = fs::remove_dir_all(&tmp);
     zip.extract(&tmp).map_err(|e| err(&e))?; // extract() refuses paths outside tmp
 
-    let text = fs::read_to_string(tmp.join("manifest.json")).map_err(|_| "Nincs benne manifest.json")?;
+    let text = fs::read_to_string(tmp.join("manifest.json")).map_err(|_| "There is no manifest.json in it")?;
     let mut m = parse_manifest(&text)?;
     let id = gecko_id(&m).unwrap_or_else(|| m["name"].as_str().unwrap_or("ext").into());
     let from_firefox = gecko_id(&m).is_some() || m["manifest_version"] == 2;
@@ -75,7 +76,7 @@ fn parse_manifest(text: &str) -> Result<Value, String> {
     let t = text.trim_start_matches('\u{feff}');
     serde_json::from_str(t)
         .or_else(|_| serde_json::from_str(&t.lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n")))
-        .map_err(|e| format!("Hibás manifest.json: {e}"))
+        .map_err(|e| tr1("Faulty manifest.json: {0}", &e))
 }
 
 fn gecko_id(m: &Value) -> Option<String> {
@@ -91,7 +92,7 @@ pub fn localized(dir: &Path, m: &Value) -> String {
         let hit = v.as_object()?.iter().find(|(k, _)| k.eq_ignore_ascii_case(key))?.1["message"].as_str()?.to_string();
         Some(hit)
     };
-    loc("hu").or_else(|| loc(m["default_locale"].as_str().unwrap_or("en"))).unwrap_or_else(|| name.into())
+    loc(lang::now().code).or_else(|| loc(m["default_locale"].as_str().unwrap_or("en"))).unwrap_or_else(|| name.into())
 }
 
 fn is_host(p: &Value) -> bool {
@@ -113,7 +114,7 @@ fn convert(m: &mut Value, dir: &Path) -> Vec<&'static str> {
 
     let mut action = ["browser_action", "action", "page_action"].iter().find_map(|k| o.remove(*k));
     if let Some(side) = o.remove("sidebar_action") {
-        notes.push("Az oldalsáv-felülete a bővítmény ikonjára kattintva nyílik meg.");
+        notes.push("Its sidebar opens when you click the add-on’s icon.");
         let a = action.get_or_insert(json!({}));
         if a["default_popup"].is_null() {
             a["default_popup"] = side["default_panel"].clone();
@@ -158,7 +159,7 @@ fn convert(m: &mut Value, dir: &Path) -> Vec<&'static str> {
         }
         p.push(json!("userScripts")); // the shim's contentScripts.register and executeScript({ code })
         if p.iter().any(|p| ["contextualIdentities", "theme", "browserSettings", "pkcs11", "proxy"].iter().any(|f| p == f)) {
-            notes.push("Olyan Firefox-funkciót is használ, amelynek nincs Chromium megfelelője.");
+            notes.push("It also uses a Firefox feature that Chromium does not have.");
         }
     }
 

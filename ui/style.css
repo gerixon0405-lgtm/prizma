@@ -189,6 +189,16 @@ textarea.field { font: 12px/1.5 ui-monospace, monospace; min-height: 130px; resi
 .chips { display: flex; flex-wrap: wrap; gap: 7px; } .chips button { display: flex; gap: 7px; align-items: center; padding: 7px 11px; border-radius: 11px; background: rgb(var(--glass) / .18); } .chips .off { opacity: .42; } .chips .held { z-index: 3; background: var(--accent); color: var(--ink); }
 kbd { font: inherit; padding: 4px 10px; border-radius: 8px; background: rgb(var(--glass) / .16); } kbd.rec { background: var(--accent); color: var(--ink); }
 
+/* ---- introduction ---- */
+.intro :is(#tabbar, #toolbar, #rail) { display: none; } body.intro[data-tabs][data-rail] #app { grid: "stage" 1fr / 1fr; }
+.hi { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 18px; padding: 44px 24px 24px; overflow: auto; scrollbar-width: thin; text-align: center; } .hi > * { flex: none; }
+.hi.new > :not(.foot, .drag) { animation: rise calc(.7s / var(--speed)) var(--ease) backwards; } .hi.new > :nth-child(3) { animation-delay: .07s; } .hi.new > :nth-child(4) { animation-delay: .14s; } .hi.new > :nth-child(5) { animation-delay: .21s; }
+.hi > .drag { position: absolute; inset: 0 112px auto 0; height: 44px; }
+.prism { width: min(220px, 32vh); } .hi h1 { font-size: clamp(28px, 5vw, 46px); line-height: 1.1; font-weight: 700; letter-spacing: -.03em; } .hi > p { font-size: 17px; color: var(--fg2); max-width: 560px; margin-top: -8px; }
+.hi > .seg button { padding: 9px 17px; font-size: 14px; } .hi > .glass { width: min(640px, 100%); padding: 10px 22px; text-align: left; } .hi .opt:last-child { border: 0; } .hi .lock { display: none; }
+.hi .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; width: min(720px, 100%); text-align: left; } .cards > .glass { padding: 18px 20px; } .cards svg { width: 26px; height: 26px; color: var(--accent); } .cards h3 { margin: 8px 0 4px; font-size: 15px; } .cards p { color: var(--fg2); }
+.foot { display: flex; align-items: center; justify-content: space-between; gap: 18px; width: min(420px, 100%); margin-top: 14px; } .foot .btn { min-width: 116px; padding: 11px 20px; } .foot span { display: flex; gap: 8px; } .foot i { width: 8px; height: 8px; border-radius: 9px; background: rgb(var(--glass) / .3); transition: width .3s; } .foot .on { width: 22px; background: var(--accent); }
+
 @media (prefers-reduced-motion: reduce) { #wall i { animation: none; } :root { --ease: ease-out; --t: .15s; } }
 
 /* ---- GORYON ---- */

@@ -5,9 +5,11 @@
 //! tab browsers and the files. Every tab is a real Chrome-style browser, so extensions,
 //! the Web Store, DevTools and chrome:// pages work.
 mod ext;
+mod lang;
 mod native;
 
 use cef::{args::Args, wrapper::stream_resource_handler::StreamResourceHandler, *};
+use lang::{tr, tr1};
 use native::Rc4;
 use serde_json::{Map, Value, json};
 use std::{
@@ -206,7 +208,7 @@ fn write_json(p: &Path, v: &Value) {
         fs::rename(&tmp, p)
     });
     if let Err(e) = done {
-        eprintln!("prizma: {} mentése sikertelen: {e}", p.display());
+        eprintln!("prizma: {} could not be saved: {e}", p.display());
     }
 }
 
@@ -224,7 +226,7 @@ fn profiles() -> Vec<Value> {
 fn spawn_self(args: &[String]) {
     if let Ok(exe) = std::env::current_exe() {
         if let Err(e) = std::process::Command::new(exe).args(args).spawn() {
-            eprintln!("prizma: új folyamat indítása sikertelen: {e}");
+            eprintln!("prizma: a new process could not be started: {e}");
         }
     }
 }
@@ -506,7 +508,7 @@ fn start_editor(id: i64) {
     let site = st(|s| s.edits.get(&host).cloned()).unwrap_or(Value::Null);
     cdp(&b, "Runtime.enable", json!({}), None); // V8 adds bindings to new worlds only while this is on
     cdp(&b, "Runtime.addBinding", json!({ "name": "pzSend", "executionContextName": WORLD }), None);
-    run_now(&b, format!("if (top === self) {{ {PAGE_JS}\n{EDITOR_JS}\nPZ.edit({site}); }}"));
+    run_now(&b, format!("if (top === self) {{ {PAGE_JS}\n{EDITOR_JS}\nPZ.dict = {};\nPZ.edit({site}); }}", lang::words()));
 }
 
 /// Starts or stops reporting from the tab a room watches together, or shows in it what a friend points at.
@@ -772,18 +774,18 @@ fn unpack_update(file: &Path, sha: &str) -> Result<PathBuf, String> {
     fs::File::open(file).and_then(|mut f| std::io::copy(&mut f, &mut hash)).map_err(|e| e.to_string())?;
     if format!("{:x}", sha2::Digest::finalize(hash)) != sha {
         let _ = fs::remove_file(file);
-        return Err("sérült a letöltött csomag".into());
+        return Err("the downloaded package is damaged".into());
     }
     if cfg!(windows) {
         return Ok(file.into());
     }
-    let dir = PathBuf::from(std::env::var_os("HOME").ok_or("nincs HOME")?).join(".local/opt/prizma.uj");
+    let dir = PathBuf::from(std::env::var_os("HOME").ok_or("no HOME")?).join(".local/opt/prizma.uj");
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let ok = std::process::Command::new("tar").arg("-xJf").arg(file).arg("--strip-components=1").arg("-C").arg(&dir).status().map_err(|e| e.to_string())?.success();
     let _ = fs::remove_file(file);
     let run = dir.join("telepites.sh");
-    if ok && run.exists() { Ok(run) } else { Err("nem sikerült kicsomagolni".into()) }
+    if ok && run.exists() { Ok(run) } else { Err("it could not be unpacked".into()) }
 }
 
 /// The new version's own installer waits for this process to end, then swaps the program folder.
@@ -794,7 +796,7 @@ fn install_update(installer: PathBuf, restart: bool) {
         c.arg(if cfg!(windows) { "/restart" } else { "--restart" });
     }
     if let Err(e) = c.stdin(std::process::Stdio::null()).spawn() {
-        eprintln!("prizma: a frissítés nem indult el: {e}");
+        eprintln!("prizma: the update did not start: {e}");
     }
 }
 
@@ -915,6 +917,13 @@ fn command(win: i32, m: Value) {
             }
         }
         "profiles" => ui(win, json!({ "t": "profiles", "list": profiles() })),
+        "lang" => {
+            lang::set(&txt("code"));
+            lang::save(&st(|s| s.root.clone()));
+            for w in st(|s| s.wins.keys().copied().collect::<Vec<_>>()) {
+                ui(w, json!({ "t": "lang", "lang": lang::now().code, "dict": lang::words() }));
+            }
+        }
         "profile" => {
             let root = st(|s| s.root.clone());
             let pid = slug(&txt("pid"));
@@ -936,7 +945,7 @@ fn command(win: i32, m: Value) {
                     let busy = pid.is_empty() || pid == st(|s| s.profile.clone()) || dir.join("engine/SingletonLock").symlink_metadata().is_ok();
                     let gone = root.join(format!(".torolt-{pid}"));
                     if busy || !dir.join("profile.json").exists() || fs::rename(&dir, &gone).is_err() {
-                        ui(win, json!({ "t": "toast", "text": "Ez a profil most fut, előbb zárd be az ablakát." }));
+                        ui(win, json!({ "t": "toast", "text": "This profile is running, close its window first." }));
                     } else {
                         let _ = fs::remove_dir_all(gone);
                     }
@@ -971,8 +980,8 @@ fn command(win: i32, m: Value) {
         },
         "extFile" => if let Some(h) = st(|s| s.wins.get(&win).and_then(|w| w.ui.clone())).and_then(|b| b.host()) {
             let mut filters = CefStringList::new();
-            filters.append("Bővítmény|.xpi;.crx;.zip");
-            h.run_file_dialog(FileDialogMode::OPEN, Some(&"Bővítmény telepítése fájlból".into()), None, Some(&mut filters), Some(&mut PickedFile::new(win)));
+            filters.append(&format!("{}|.xpi;.crx;.zip", tr("Add-on")));
+            h.run_file_dialog(FileDialogMode::OPEN, Some(&tr("Install an add-on from a file").as_str().into()), None, Some(&mut filters), Some(&mut PickedFile::new(win)));
         },
         "extLoad" => {
             let dir = PathBuf::from(txt("dir"));
@@ -991,8 +1000,8 @@ fn command(win: i32, m: Value) {
                 h.close_browser(1);
             }
             on_host(win, js, Box::new(move |v| {
-                let err = v["error"].as_str().map(|e| format!("Nem települt: {}", e.lines().next().unwrap_or(e)));
-                ui(win, json!({ "t": "toast", "text": err.unwrap_or("A bővítmény települt ✓".into()) }));
+                let err = v["error"].as_str().map(|e| tr1("It was not installed: {0}", &e.lines().next().unwrap_or(e)));
+                ui(win, json!({ "t": "toast", "text": err.unwrap_or("The add-on is installed ✓".into()) }));
                 list_ext(win);
             }));
         }
@@ -1052,7 +1061,7 @@ fn reveal(path: &str) {
         std::process::Command::new("xdg-open").arg(p.parent().unwrap_or(p)).spawn()
     };
     if let Err(e) = r {
-        eprintln!("prizma: mappa megnyitása: {e}");
+        eprintln!("prizma: the folder could not be opened: {e}");
     }
 }
 
@@ -1075,7 +1084,7 @@ fn ready(win: i32) {
     });
     let get = |k: &str| read_json(&dir.join(format!("{k}.json")));
     ui(win, json!({
-        "t": "init", "win": win, "settings": get("settings"), "favs": get("favs"), "wallpaper": get("wallpaper"),
+        "t": "init", "lang": lang::now().code, "dict": lang::words(), "win": win, "settings": get("settings"), "favs": get("favs"), "wallpaper": get("wallpaper"),
         "history": if incognito { Value::Null } else { get("history") },
         "friends": if incognito { Value::Null } else { get("friends") },
         "updatable": updatable(), "oldExts": if incognito { vec![] } else { ext::outdated(&dir.join("ext")) },
@@ -1181,6 +1190,7 @@ wrap_scheme_handler_factory! {
                 "" => ("text/html", include_bytes!("../ui/index.html")),
                 "style.css" => ("text/css", include_bytes!("../ui/style.css")),
                 "app.js" => ("text/javascript", include_bytes!("../ui/app.js")),
+                "logo.svg" => ("image/svg+xml", include_bytes!("../packaging/logo.svg")),
                 "friends.js" => ("text/javascript", include_bytes!("../ui/friends.js")),
                 _ => return None,
             };
@@ -1506,7 +1516,7 @@ wrap_request_handler! {
         }
         fn on_render_process_terminated(&self, _b: Option<&mut Browser>, _st: TerminationStatus, _code: i32, _text: Option<&CefString>) {
             if self.role.kind == Kind::Tab {
-                ui(self.role.win, json!({ "t": "toast", "text": "Az oldal összeomlott, töltsd be újra." }));
+                ui(self.role.win, json!({ "t": "toast", "text": "The page crashed, reload it." }));
             }
         }
     }
@@ -1561,7 +1571,7 @@ wrap_download_handler! {
             st(|s| if done || dead { s.downloads.remove(&id); } else { s.downloads.insert(id, cb.clone()); });
             let win = self.role.win;
             if let Some((_, sha)) = st(|s| s.update.clone()).filter(|u| u.0 == us(&d.original_url())) {
-                ui(win, json!({ "t": "update", "pct": d.percent_complete(), "error": if dead { Some("megszakadt a letöltés") } else { None } }));
+                ui(win, json!({ "t": "update", "pct": d.percent_complete(), "error": if dead { Some("the download was interrupted") } else { None } }));
                 if done || dead { st(|s| s.update = None) }
                 if done {
                     std::thread::spawn(move || {
@@ -1577,7 +1587,7 @@ wrap_download_handler! {
                     prepare_ext(self.role.win, Path::new(&path));
                     let _ = fs::remove_file(&path);
                 } else if dead {
-                    ui(self.role.win, json!({ "t": "toast", "text": "A kiegészítő letöltése nem sikerült." }));
+                    ui(self.role.win, json!({ "t": "toast", "text": "The add-on could not be downloaded." }));
                 }
                 return;
             }
@@ -1603,15 +1613,15 @@ wrap_context_menu_handler! {
             }
             if us(&p.link_url()).is_empty() {
                 menu.add_separator();
-                menu.add_item(MENU_EDIT, Some(&"✨ Oldal átszabása (Edit mód)".into()));
+                menu.add_item(MENU_EDIT, Some(&tr("✨ Reshape page (Edit mode)").as_str().into()));
                 return;
             }
             // Chromium's own versions would open a stock Chromium window
             while let Some(i) = (0..menu.count()).find(|i| (50100..=50102).contains(&menu.command_id_at(*i))) {
                 menu.remove_at(i);
             }
-            menu.insert_item_at(0, MENU_NEWTAB, Some(&"Megnyitás új lapon".into()));
-            menu.insert_item_at(1, MENU_SIDE, Some(&"Megnyitás oldalt".into()));
+            menu.insert_item_at(0, MENU_NEWTAB, Some(&tr("Open in new tab").as_str().into()));
+            menu.insert_item_at(1, MENU_SIDE, Some(&tr("Open on the side").as_str().into()));
         }
         fn on_context_menu_command(&self, _b: Option<&mut Browser>, _f: Option<&mut Frame>, params: Option<&mut ContextMenuParams>, cmd: i32, _flags: EventFlags) -> i32 {
             let url = params.map(|p| { let u = us(&p.link_url()); past_youtube(&u, &us(&p.page_url())).unwrap_or(u) }).unwrap_or_default();
@@ -1795,10 +1805,11 @@ pub fn run(sandbox: *mut c_void) -> i32 {
     }
 
     let root = base_dir();
+    lang::start(&root);
     let arg = |k: &str| std::env::args().find_map(|a| a.strip_prefix(k).map(String::from));
     let incognito = std::env::args().any(|a| a == "--prizma-incognito");
     // on Linux Chromium takes its language from here, not from `Settings::locale`; no other thread runs yet
-    unsafe { std::env::set_var("LANGUAGE", "hu") };
+    unsafe { std::env::set_var("LANGUAGE", lang::now().engine.replace('-', "_")) };
     let last = fs::read_to_string(root.join("last")).unwrap_or_default();
     let mut profile = slug(&arg("--prizma-profile=").unwrap_or(last));
     if profile.is_empty() || !root.join(&profile).join("profile.json").exists() {
@@ -1807,11 +1818,11 @@ pub fn run(sandbox: *mut c_void) -> i32 {
     let _ = fs::remove_file(root.join("frissites/PrizmaSetup.exe")); // of the last update; it could not delete itself
     let dir = root.join(&profile);
     if let Err(e) = fs::create_dir_all(&dir) {
-        eprintln!("prizma: {} nem hozható létre: {e}", dir.display());
+        eprintln!("prizma: {} could not be created: {e}", dir.display());
         return 1;
     }
     if !dir.join("profile.json").exists() {
-        write_json(&dir.join("profile.json"), &json!({ "name": "Alap", "color": "#7c9cff", "emoji": "💎" }));
+        write_json(&dir.join("profile.json"), &json!({ "name": tr("Default"), "color": "#7c9cff", "emoji": "💎" }));
     }
     if !incognito {
         let _ = fs::write(root.join("last"), &profile);
@@ -1830,8 +1841,8 @@ pub fn run(sandbox: *mut c_void) -> i32 {
     let settings = Settings {
         root_cache_path: path(engine.clone()),
         cache_path: if incognito { "".into() } else { path(engine.join("Default")) },
-        locale: "hu".into(),
-        accept_language_list: "hu-HU,hu,en-US,en".into(),
+        locale: lang::now().engine.into(),
+        accept_language_list: lang::now().sites.into(),
         background_color: 0xffffffff,
         log_severity: LogSeverity::ERROR,
         log_file: path(engine.join("prizma.log")),

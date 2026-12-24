@@ -12,6 +12,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::{Dwm::*, Gdi::*};
+use windows::Win32::Globalization::GetUserDefaultLocaleName;
 use windows::Win32::System::{Com::*, LibraryLoader::*, Registry::*};
 use windows::Win32::UI::{HiDpi::*, Shell::*, WindowsAndMessaging::*};
 use windows::core::{BOOL, HSTRING, Interface, PCWSTR, Result, w};
@@ -36,6 +37,27 @@ fn shortcuts() -> [PathBuf; 2] {
     [folder(&FOLDERID_Programs).join("Prizma.lnk"), folder(&FOLDERID_Desktop).join("Prizma.lnk")]
 }
 
+const LANGS: [&str; 5] = ["en", "hu", "de", "es", "fr"];
+/// Picks the text of the user's language from ones in the order of `LANGS`.
+fn t(texts: [&'static str; 5]) -> &'static str {
+    texts[lang()]
+}
+/// The language chosen in the browser, if it has run already, or that of Windows.
+fn lang() -> usize {
+    static NOW: OnceLock<usize> = OnceLock::new();
+    *NOW.get_or_init(|| {
+        let name = fs::read_to_string(folder(&FOLDERID_LocalAppData).join(r"Prizma\lang")).unwrap_or_else(|_| {
+            let mut name = [0u16; 85]; // LOCALE_NAME_MAX_LENGTH
+            let n = unsafe { GetUserDefaultLocaleName(&mut name) };
+            String::from_utf16_lossy(&name[..(n.max(1) - 1) as usize])
+        });
+        LANGS.iter().position(|l| name.split('-').next() == Some(l)).unwrap_or(0)
+    })
+}
+fn damaged() -> io::Error {
+    io::Error::other(t(["the installer is damaged, download it again.", "a telepítő sérült, töltsd le újra.", "das Installationsprogramm ist beschädigt, lade es noch einmal herunter.", "el instalador está dañado, descárgalo otra vez.", "le programme d’installation est abîmé, télécharge-le à nouveau."]))
+}
+
 /// Start and length of the packed files inside this exe.
 fn payload(f: &mut File) -> io::Result<(u64, u64)> {
     let end = f.seek(SeekFrom::End(-16))?;
@@ -43,7 +65,7 @@ fn payload(f: &mut File) -> io::Result<(u64, u64)> {
     f.read_exact(&mut tail)?;
     let len = u64::from_le_bytes(tail[..8].try_into().unwrap());
     if &tail[8..] != MARK || len > end {
-        return Err(io::Error::other("hiányos telepítő, töltsd le újra"));
+        return Err(damaged());
     }
     Ok((end - len, len))
 }
@@ -74,7 +96,7 @@ fn unpack(to: &Path, progress: &AtomicU32) -> io::Result<()> {
         fs::create_dir_all(p.parent().unwrap())?;
         let size = u64::from_le_bytes(head[2..].try_into().unwrap());
         if io::copy(&mut (&mut r).take(size), &mut File::create(&p)?)? != size {
-            return Err(io::Error::other("sérült telepítő, töltsd le újra"));
+            return Err(damaged());
         }
     }
 }
@@ -83,7 +105,7 @@ fn unpack(to: &Path, progress: &AtomicU32) -> io::Result<()> {
 fn not_running() -> io::Result<()> {
     let exe = target().join("prizma.exe");
     if exe.exists() {
-        fs::OpenOptions::new().write(true).open(exe).map_err(|_| io::Error::other("a Prizma éppen fut. Zárd be, majd próbáld újra."))?;
+        fs::OpenOptions::new().write(true).open(exe).map_err(|_| io::Error::other(t(["Prizma is running. Close it, then try again.", "a Prizma éppen fut. Zárd be, majd próbáld újra.", "Prizma läuft gerade. Schließe es und versuche es noch einmal.", "Prizma está abierto. Ciérralo y vuelve a intentarlo.", "Prizma est ouvert. Ferme-le, puis réessaie."])))?;
     }
     Ok(())
 }
@@ -123,6 +145,9 @@ fn set_num(key: &str, name: &str, v: u32) -> Result<()> {
     unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(key), &HSTRING::from(name), REG_DWORD.0, Some((&raw const v).cast()), 4).ok() }
 }
 
+fn browser() -> &'static str {
+    t(["Prizma web browser", "Prizma böngésző", "Prizma Webbrowser", "Navegador web Prizma", "Navigateur web Prizma"])
+}
 fn register(dir: &Path) -> Result<()> {
     let exe = dir.join("prizma.exe");
     let (exe_s, dir_s) = (exe.display().to_string(), dir.display().to_string());
@@ -132,7 +157,7 @@ fn register(dir: &Path) -> Result<()> {
             let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
             link.SetPath(&HSTRING::from(&*exe))?;
             link.SetWorkingDirectory(&HSTRING::from(dir))?;
-            link.SetDescription(w!("Prizma böngésző"))?;
+            link.SetDescription(&HSTRING::from(browser()))?;
             link.cast::<IPersistFile>()?.Save(&HSTRING::from(&*lnk), true)?;
         }
     }
@@ -147,7 +172,7 @@ fn register(dir: &Path) -> Result<()> {
     }
     // lets the user pick Prizma as the default browser in Windows Settings
     let open = format!("\"{exe_s}\" \"%1\"");
-    set(CLASS, "", "Prizma dokumentum")?;
+    set(CLASS, "", t(["Prizma document", "Prizma-dokumentum", "Prizma-Dokument", "Documento de Prizma", "Document Prizma"]))?;
     set(&format!(r"{CLASS}\DefaultIcon"), "", &format!("{exe_s},0"))?;
     set(&format!(r"{CLASS}\shell\open\command"), "", &open)?;
     set(CLIENT, "", "Prizma")?;
@@ -155,7 +180,7 @@ fn register(dir: &Path) -> Result<()> {
     set(&format!(r"{CLIENT}\shell\open\command"), "", &format!("\"{exe_s}\""))?;
     let caps = format!(r"{CLIENT}\Capabilities");
     set(&caps, "ApplicationName", "Prizma")?;
-    set(&caps, "ApplicationDescription", "Prizma böngésző")?;
+    set(&caps, "ApplicationDescription", browser())?;
     set(&caps, "ApplicationIcon", &format!("{exe_s},0"))?;
     for x in ["http", "https"] {
         set(&format!(r"{caps}\URLAssociations"), x, "PrizmaHTML")?;
@@ -169,13 +194,14 @@ fn register(dir: &Path) -> Result<()> {
 }
 
 fn uninstall(quiet: bool) -> io::Result<()> {
-    if !quiet && ask("Biztosan eltávolítod a Prizmát?", MB_YESNO | MB_ICONQUESTION) != IDYES {
+    if !quiet && ask(t(["Do you really want to remove Prizma?", "Biztosan eltávolítod a Prizmát?", "Prizma wirklich entfernen?", "¿Seguro que quieres quitar Prizma?", "Veux-tu vraiment supprimer Prizma ?"]), MB_YESNO | MB_ICONQUESTION) != IDYES {
         return Ok(());
     }
     let dir = target();
     let gone = dir.with_file_name("Prizma.regi");
     not_running()?;
-    if !quiet && ask("Töröljem a profiljaidat is (könyvjelzők, jelszavak, átszabott oldalak)?\n\nEzt nem lehet visszavonni.", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES {
+    if !quiet && ask(t(["Delete your profiles too (favorites, passwords, reshaped pages)?\n\nThis cannot be undone.", "Töröljem a profiljaidat is (kedvencek, jelszavak, átszabott oldalak)?\n\nEzt nem lehet visszavonni.", "Auch deine Profile löschen (Favoriten, Passwörter, umgestaltete Seiten)?\n\nDas lässt sich nicht rückgängig machen.",
+        "¿Eliminar también tus perfiles (favoritos, contraseñas, páginas rediseñadas)?\n\nNo se puede deshacer.", "Supprimer aussi tes profils (favoris, mots de passe, pages transformées) ?\n\nC’est irréversible."]), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES {
         fs::remove_dir_all(folder(&FOLDERID_LocalAppData).join("Prizma"))?;
     }
     for l in shortcuts() {
@@ -192,7 +218,7 @@ fn uninstall(quiet: bool) -> io::Result<()> {
         let _ = if f.path().is_dir() { fs::remove_dir_all(f.path()) } else { fs::remove_file(f.path()) };
     }
     if !quiet {
-        ask("A Prizma eltávolítva.", MB_OK | MB_ICONINFORMATION);
+        ask(t(["Prizma has been removed.", "A Prizma eltávolítva.", "Prizma wurde entfernt.", "Prizma se ha quitado.", "Prizma a été supprimé."]), MB_OK | MB_ICONINFORMATION);
     }
     // a running exe cannot delete itself, cmd does it a moment later
     let _ = fs::rename(&dir, &gone);
@@ -227,8 +253,11 @@ fn stamp(exe: &str) -> Result<()> {
 fn ask(text: &str, style: MESSAGEBOX_STYLE) -> MESSAGEBOX_RESULT {
     unsafe { MessageBoxW(None, &HSTRING::from(text), w!("Prizma"), style | MB_SETFOREGROUND) }
 }
+fn sorry(e: io::Error) {
+    ask(&format!("{}: {e}", t(["It did not work", "Nem sikerült", "Das hat nicht geklappt", "No ha funcionado", "Ça n’a pas marché"])), MB_OK | MB_ICONERROR);
+}
 fn fail(e: io::Error) -> ! {
-    ask(&format!("Nem sikerült: {e}"), MB_OK | MB_ICONERROR);
+    sorry(e);
     std::process::exit(1)
 }
 
@@ -268,7 +297,7 @@ fn press(h: HWND) {
         let r = install(&DONE);
         let ok = r.is_ok();
         if let Err(e) = r {
-            ask(&format!("Nem sikerült: {e}"), MB_OK | MB_ICONERROR);
+            sorry(e);
         }
         STAGE.store(if ok { 2 } else { 0 }, Relaxed);
         let _ = unsafe { InvalidateRect(Some(HWND(hwnd as _)), None, false) };
@@ -333,8 +362,14 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
 }
 
 fn window() -> Result<()> {
-    let mut art = vec![];
-    lzma_rust2::XzReader::new(&include_bytes!("../art.xz")[..], false).read_to_end(&mut art).expect("art");
+    // the first screen in every language, then the second and the third
+    let (mut all, mut art, mut one) = (lzma_rust2::XzReader::new(&include_bytes!("../art.xz")[..], false), vec![], vec![0; (W * H * 16) as usize]);
+    for i in 0..3 * LANGS.len() {
+        all.read_exact(&mut one).expect("art");
+        if i % LANGS.len() == lang() {
+            art.extend_from_slice(&one);
+        }
+    }
     let _ = ART.set(art);
     unsafe {
         let inst: HINSTANCE = GetModuleHandleW(None)?.into();
@@ -343,7 +378,7 @@ fn window() -> Result<()> {
         let dpi = GetDpiForSystem() as i32;
         let (w, h) = (W * dpi / 96, H * dpi / 96);
         let (x, y) = ((GetSystemMetrics(SM_CXSCREEN) - w) / 2, (GetSystemMetrics(SM_CYSCREEN) - h) / 2);
-        let hwnd = CreateWindowExW(WS_EX_APPWINDOW, w!("PrizmaSetup"), w!("Prizma telepítő"), WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX, x, y, w, h, None, None, Some(inst), None)?;
+        let hwnd = CreateWindowExW(WS_EX_APPWINDOW, w!("PrizmaSetup"), w!("Prizma"), WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX, x, y, w, h, None, None, Some(inst), None)?;
         let round = DWMWCP_ROUND;
         let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, (&raw const round).cast(), 4);
         SetTimer(Some(hwnd), 1, 33, None);

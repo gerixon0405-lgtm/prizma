@@ -1,3 +1,3 @@
 #!/bin/bash
-# Forráskódból telepít a saját fiókodba:  packaging/install-linux.sh
+# Installs from source for your own account:  packaging/install-linux.sh
 exec "$(dirname "$0")/build-linux.sh" --install

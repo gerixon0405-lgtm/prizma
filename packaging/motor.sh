@@ -1,6 +1,6 @@
 #!/bin/bash
-# Letölti a böngésző motorját (CEF) H.264- és AAC-dekóderrel. A hivatalos csomagból ezek hiányoznak, nélkülük nem megy a Twitch és az élő YouTube.
-# Forrás: https://github.com/anomalyco/cef-builds, nyilvános építés: https://github.com/Brendonovich/cef-builds/actions/runs/48451209147
+# Downloads the browser's engine (CEF) with H.264 and AAC decoders. The official package lacks them, and Twitch and live YouTube need them.
+# Source: https://github.com/anomalyco/cef-builds, public build: https://github.com/Brendonovich/cef-builds/actions/runs/48451209147
 set -euo pipefail
 cd "$(dirname "$0")/.."
 V=158.0.7; FULL="$V+g8900448+chromium-158.0.8127.108"; OUT=target/cef/$V

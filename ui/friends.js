@@ -62,7 +62,7 @@ const skipped = u => { const n = new URL(u).hostname; return F.skip.split(/[\s,;
 const shareable = u => webUrl(u) && !skipped(u) ? webUrl(u) : '';
 /** Without the query, which can carry search words and tokens. */
 const tidy = u => { const x = new URL(u), v = isYT(u) && x.searchParams.get('v'); return x.origin + x.pathname + (v ? '?v=' + encodeURIComponent(v) : ''); };
-const LEVELS = { off: ['Semmit', 'Offline-nak látszol neki'], on: ['Csak azt, hogy online vagy', 'Az oldalakról semmit nem tud meg'], site: ['A webhely nevét is', 'Például: youtube.com'], full: ['Az oldal címét és linkjét is', 'Egy kattintással megnyithatja, amit nézel'] };
+const LEVELS = { off: ['Nothing', 'You look offline to them'], on: ['Only that I am online', 'Nothing about the pages'], site: ['The name of the site too', 'For example: youtube.com'], full: ['The title and link of the page too', 'One click opens what you are looking at'] };
 function mine(level) {
   const t = cur(), u = t?.kind === 'web' && shareable(t.url), o = { t: 'st', ...card() }; if (!u || level === 'on') return o;
   o.site = site(u); if (level === 'full') { o.url = tidy(u); o.title = (t.title || '').slice(0, 120); } return o;
@@ -73,9 +73,9 @@ function mine(level) {
 let F = null, me = null, yielded = false; const links = new Map(), asks = new Map(), invites = new Map();
 const saveFriends = debounce(() => store('friends', F), 400), stamp = () => F.n = Math.max(Date.now(), (F.n || 0) + 1);
 const text = (s, n) => typeof s === 'string' ? s.slice(0, n) : '', color = c => /^#[0-9a-f]{6}$/i.test(c) ? c : '#7c9cff';
-const who = m => ({ name: text(m.name, 40).trim() || 'Névtelen', emoji: text(m.emoji, 8) || '💎', color: color(m.color) });
+const who = m => ({ name: text(m.name, 40).trim() || tr('Nameless'), emoji: text(m.emoji, 8) || '💎', color: color(m.color) });
 const card = () => { const p = S.profiles.find(p => p.id === S.profile) || {}; return { name: F.name, emoji: p.emoji, color: p.color }; };
-const isOn = L => Date.now() - L.at < 15e4, status = L => !L.f.ok ? 'Még nem fogadta el a jelölést' : !isOn(L) ? 'Nincs itt' : L.st.title || L.st.site || 'Online';
+const isOn = L => Date.now() - L.at < 15e4, status = L => !L.f.ok ? 'Has not accepted your request yet' : !isOn(L) ? 'Not here' : raw(L.st.title || L.st.site || 'Online');
 
 /** Takes the friend list into this window; only one window may hold it, or everything would happen twice. */
 function friendsStart(saved, steal) {
@@ -110,17 +110,17 @@ async function gotAsk(b) {
     if (b.length < 60 || asks.size > 30) return; const o = await unseal((await derive(await secretWith(b.slice(0, 32)), 'ask')).key, b.slice(32)); if (!o || o.pub === me.pub) return;
     const c = await unseal((await derive(await secretWith(unb64(o.pub)), o.pub)).key, unb64(o.box)); if (!c) return;
     const L = links.get(o.pub); if (L) { if (!L.f.ok) agreed(L); return post(L, { t: 'acc', ...card() }); }
-    if (F.deny.includes(o.pub) || asks.has(o.pub)) return; asks.set(o.pub, who(c)); toast(`${who(c).name} barátnak jelölt 👋`); friendsDraw();
+    if (F.deny.includes(o.pub) || asks.has(o.pub)) return; asks.set(o.pub, who(c)); toast(T`${who(c).name} wants to be your friend 👋`); friendsDraw();
   } catch { /* not a real request */ }
 }
-function agreed(L) { L.f.ok = true; saveFriends(); clearAsk(L); toast(`${L.f.name} mostantól a barátod 🎉`); share(L, true); }
+function agreed(L) { L.f.ok = true; saveFriends(); clearAsk(L); toast(T`${L.f.name} is now your friend 🎉`); share(L, true); }
 async function heard(L, b) {
   const m = await unseal(L.rx.key, b); if (!m || links.get(L.f.pub) !== L || !fresh(L.win, m.n)) return; L.f.n = L.win.max;
-  if (m.t === 'bye') { drop(L); return toast(`${L.f.name} törölt a barátai közül`); }
+  if (m.t === 'bye') { drop(L); return toast(T`${L.f.name} removed you from their friends`); }
   if (m.name) Object.assign(L.f, who(m)); if (!L.f.ok) agreed(L);
   if (m.t === 'st') { if (!isOn(L)) share(L, true); L.at = Date.now(); const url = webUrl(m.url); L.st = { site: text(m.site, 80), title: url && text(m.title, 120), url }; }
   if (m.t === 'off') L.at = 0;
-  if (m.t === 'inv' && /^PZR-[\w-]{22}$/.test(m.room) && R?.code !== m.room) { invites.set(L.f.pub, m.room); toast(`${L.f.name} közös böngészésre hív 🍿`); if (!popped()) askJoin(L); }
+  if (m.t === 'inv' && /^PZR-[\w-]{22}$/.test(m.room) && R?.code !== m.room) { invites.set(L.f.pub, m.room); toast(T`${L.f.name} invites you to browse together 🍿`); if (!popped()) askJoin(L); }
   saveFriends(); friendsDraw();
 }
 /** Tells one friend what they may see; without `force` only when it changed. */
@@ -136,55 +136,55 @@ addEventListener('pagehide', () => { if (F) { for (const L of links.values()) if
 function drop(L) { links.delete(L.f.pub); unlisten(L.rx.topic); F.list = F.list.filter(f => f !== L.f); invites.delete(L.f.pub); saveFriends(); friendsDraw(); }
 async function befriend(pub, info, ok) {
   F.deny = F.deny.filter(p => p !== pub); asks.delete(pub); const f = { pub, ...info, ok }; F.list.push(f); saveFriends(); const L = await link(f);
-  if (ok) { post(L, { t: 'acc', ...card() }); share(L, true); } else { sendAsk(L); toast('Jelölés elküldve. Akkor is megkapja, ha most nincs gépnél.'); } friendsDraw();
+  if (ok) { post(L, { t: 'acc', ...card() }); share(L, true); } else { sendAsk(L); toast('Request sent. It arrives even if they are not at their computer now.'); } friendsDraw();
 }
 async function addFriend(code) {
-  if (!F) return toast('Előbb kapcsold be a barátokat az eszköztáron 👥'); const pub = await readCode(code);
-  if (!pub) return toast('Hibás kód. Másold ki újra az egészet!'); if (pub === me.pub) return toast('Ez a saját kódod 😄'); if (links.has(pub)) return toast('Ő már a listádon van');
-  const c = asks.get(pub); askShare(c?.name || 'az új barátod', 'on', share => befriend(pub, { name: 'Új barát', emoji: '💎', color: '#7c9cff', ...c, share }, !!c));
+  if (!F) return toast('Turn on friends in the toolbar first 👥'); const pub = await readCode(code);
+  if (!pub) return toast('Wrong code. Copy the whole of it again!'); if (pub === me.pub) return toast('This is your own code 😄'); if (links.has(pub)) return toast('Already on your list');
+  const c = asks.get(pub); askShare(c?.name || tr('your new friend'), 'on', share => befriend(pub, { name: tr('New friend'), emoji: '💎', color: '#7c9cff', ...c, share }, !!c));
 }
 
 // ---------------------------------------------------------------- friends: what the user sees
 function askShare(name, level, done) {
   const rows = Object.entries(LEVELS).map(([k, [a, b]]) => h('button.row.pickrow', { role: 'radio', 'aria-checked': k === level, onclick: e => { level = k; rows.forEach(r => r.setAttribute('aria-checked', r === e.currentTarget)); } }, h('i.dot'), h('div', null, a, h('small', null, b))));
-  pop(null, [h('h3', null, `Mit láthat rólad ${name}?`), h('div', { role: 'radiogroup' }, rows), h('p.dim', null, 'Privát ablakból soha semmi nem látszik. Bármikor átállíthatod, és a Beállítások → Barátok alatt webhelyeket is kizárhatsz.'), h('div.btns', null, h('button.btn', { onclick: closePops }, 'Mégse'), h('button.btn.go', { onclick: () => { closePops(); done(level); } }, 'Rendben'))], { kind: 'share', center: true, width: 380 });
+  pop(null, [h('h3', null, T`What may ${name} see of you?`), h('div', { role: 'radiogroup' }, rows), h('p.dim', null, 'Nothing is ever shown from private windows. You can change this any time, and exclude websites under Settings → Friends.'), h('div.btns', null, h('button.btn', { onclick: closePops }, 'Cancel'), h('button.btn.go', { onclick: () => { closePops(); done(level); } }, 'OK'))], { kind: 'share', center: true, width: 380 });
 }
 const copy = async (t, note) => { const a = h('textarea', { value: t, style: 'position:fixed;opacity:0' }); document.body.append(a); a.select(); document.execCommand('copy'); a.remove(); toast(note); };
-const copyCode = async () => copy(await friendCode(me.pub), 'A barátkódod a vágólapon van, küldd el valakinek!');
+const copyCode = async () => copy(await friendCode(me.pub), 'Your friend code is on the clipboard, send it to somebody!');
 const nameOf = () => S.set.name || S.profiles.find(p => p.id === S.profile)?.name || '';
 const field = (ph, f, value = '') => { const i = h('input.field', { placeholder: ph, value, spellcheck: false, maxLength: 80, 'aria-label': ph, onkeydown: e => { if (e.key === 'Enter' && i.value.trim()) f(i.value.trim()); } }); return i; };
-const friendRow = L => h('button.row.friend' + (isOn(L) ? '.here' : ''), { title: L.st.url || '', onclick: e => friendMenu(L, e) }, avatarOf(L.f), h('div', null, L.f.name, h('small', null, status(L))));
+const friendRow = L => h('button.row.friend' + (isOn(L) ? '.here' : ''), { title: L.st.url || '', onclick: e => friendMenu(L, e) }, avatarOf(L.f), h('div', null, raw(L.f.name), h('small', null, status(L))));
 function friendMenu(L, e) {
   const u = isOn(L) && L.st.url, at = e.currentTarget.getBoundingClientRect(), spot = new MouseEvent('click', { clientX: at.x + at.width / 2, clientY: at.y });
-  pop(spot, [h('h3', null, `${L.f.emoji} ${L.f.name}`), u ? item('Megnyitom, amit néz', 'eye', () => newTab(u)) : null, L.f.ok ? item('Meghívom közös böngészésre', 'friends', () => invite(L)) : null, item('Mit lát belőlem?', 'eye', () => askShare(L.f.name, L.f.share, v => { L.f.share = v; saveFriends(); L.sent = ''; share(L, true); }), LEVELS[L.f.share][0]),
-    h('hr'), item(L.f.ok ? 'Barátság törlése' : 'Jelölés visszavonása', 'stop', () => { clearAsk(L); post(L, { t: 'bye' }); F.deny.push(L.f.pub); drop(L); })], { kind: 'friend', width: 300 });
+  pop(spot, [h('h3', null, `${L.f.emoji} ${L.f.name}`), u ? item('Open what they are looking at', 'eye', () => newTab(u)) : null, L.f.ok ? item('Invite to browse together', 'friends', () => invite(L)) : null, item('What do they see of me?', 'eye', () => askShare(L.f.name, L.f.share, v => { L.f.share = v; saveFriends(); L.sent = ''; share(L, true); }), LEVELS[L.f.share][0]),
+    h('hr'), item(L.f.ok ? 'Remove friend' : 'Withdraw request', 'stop', () => { clearAsk(L); post(L, { t: 'bye' }); F.deny.push(L.f.pub); drop(L); })], { kind: 'friend', width: 300 });
 }
 function friendsMenu(b) {
-  const o = { kind: 'friends', width: 340 }; if (S.incognito) return pop(b, [h('h3', null, 'Barátok'), h('p.dim', null, 'Privát ablakban nincsenek barátok: innen soha senki nem látja, mit csinálsz.')], o);
-  if (yielded) return pop(b, [h('h3', null, 'Barátok'), h('p.dim', null, 'A barátlistád most egy másik Prizma-ablakban van.'), h('div.btns', null, h('button.btn.go', { onclick: () => { closePops(); send('friends'); } }, 'Áthozom ide'))], o);
+  const o = { kind: 'friends', width: 340 }; if (S.incognito) return pop(b, [h('h3', null, 'Friends'), h('p.dim', null, 'There are no friends in private windows: nobody can ever see what you do here.')], o);
+  if (yielded) return pop(b, [h('h3', null, 'Friends'), h('p.dim', null, 'Your friend list is in another Prizma window right now.'), h('div.btns', null, h('button.btn.go', { onclick: () => { closePops(); send('friends'); } }, 'Bring it here'))], o);
   if (!F) {
-    const i = field('Hogyan lássanak a barátaid?', go, nameOf()); function go() { if (!i.value.trim()) return i.focus(); closePops(); friendsCreate(i.value.trim().slice(0, 40)); toast('Kész, van barátkódod 🎉'); }
-    pop(b, [h('h3', null, 'Barátok és közös böngészés'), h('p', null, 'Láthatjátok egymást, meghívhatjátok egymást, és együtt nézhettek bármilyen oldalt vagy videót.'), h('p.dim', null, 'Minden barátnál külön te döntöd el, mit lát. Minden üzenet végpontok között titkosított; a közvetítő szerverek csak az IP-címedet látják.'), i, h('div.btns', null, h('button.btn.go', { onclick: go }, 'Bekapcsolom'))], o); return i.focus();
+    const i = field('What name should your friends see?', go, nameOf()); function go() { if (!i.value.trim()) return i.focus(); closePops(); friendsCreate(i.value.trim().slice(0, 40)); toast('Done, you have a friend code 🎉'); }
+    pop(b, [h('h3', null, 'Friends and browsing together'), h('p', null, 'See each other, invite each other, and watch any page or video together.'), h('p.dim', null, 'You decide what each friend sees. Every message is end-to-end encrypted; the relay servers only see your IP address.'), i, h('div.btns', null, h('button.btn.go', { onclick: go }, 'Turn it on'))], o); return i.focus();
   }
   pop(b, friendsKids(), o);
 }
 function friendsKids() {
-  const L = [...links.values()].sort((a, b) => isOn(b) - isOn(a) || a.f.name.localeCompare(b.f.name, 'hu')), add = field('Barátkód vagy szobakód beillesztése', v => { closePops(); byCode(v) || toast('Ez nem Prizma-kód'); });
-  return [...[...asks].map(([pub, c]) => h('div.row', null, avatarOf(c), h('span', null, c.name + ' barátnak jelölt'), h('button.btn', { onclick: () => { F.deny.push(pub); asks.delete(pub); saveFriends(); closePops(); friendsDraw(); } }, 'Nem'), h('button.btn.go', { onclick: () => askShare(c.name, 'on', share => befriend(pub, { ...c, share }, true)) }, 'Elfogadom'))),
-    ...[...invites].map(([pub]) => links.get(pub)).filter(Boolean).map(L => h('div.row', null, avatarOf(L.f), h('span', null, L.f.name + ' vár egy szobában'), h('button.btn.go', { onclick: () => askJoin(L) }, 'Megnézem'))), asks.size || invites.size ? h('hr') : null,
-    h('h3', null, F.hidden ? 'Barátok (most láthatatlan vagy)' : 'Barátok'), ...L.map(friendRow), L.length ? null : h('p.dim', null, 'Még üres. Küldd el valakinek a kódodat, vagy illeszd be az övét.'), add, h('hr'), item('A barátkódom másolása', 'copy', copyCode),
-    R ? item('A közös szoba megnyitása', 'friends', roomShow) : item('Közös böngészés indítása', 'friends', () => roomNew()), item(F.hidden ? 'Újra látható leszek' : 'Láthatatlan leszek', 'mask', () => { F.hidden = !F.hidden; saveFriends(); shareAll(true); }), item('Beállítások', 'gear', () => { S.page = 'Barátok'; openKind('settings'); redrawSettings(); })];
+  const L = [...links.values()].sort((a, b) => isOn(b) - isOn(a) || a.f.name.localeCompare(b.f.name, S.lang)), add = field('Paste a friend code or room code', v => { closePops(); byCode(v) || toast('This is not a Prizma code'); });
+  return [...[...asks].map(([pub, c]) => h('div.row', null, avatarOf(c), h('span', null, T`${c.name} wants to be your friend`), h('button.btn', { onclick: () => { F.deny.push(pub); asks.delete(pub); saveFriends(); closePops(); friendsDraw(); } }, 'No'), h('button.btn.go', { onclick: () => askShare(c.name, 'on', share => befriend(pub, { ...c, share }, true)) }, 'Accept'))),
+    ...[...invites].map(([pub]) => links.get(pub)).filter(Boolean).map(L => h('div.row', null, avatarOf(L.f), h('span', null, T`${L.f.name} is waiting in a room`), h('button.btn.go', { onclick: () => askJoin(L) }, 'Have a look'))), asks.size || invites.size ? h('hr') : null,
+    h('h3', null, F.hidden ? 'Friends (you are invisible now)' : 'Friends'), ...L.map(friendRow), L.length ? null : h('p.dim', null, 'Still empty. Send your code to somebody or paste theirs.'), add, h('hr'), item('Copy my friend code', 'copy', copyCode),
+    R ? item('Open our room', 'friends', roomShow) : item('Start browsing together', 'friends', () => roomNew()), item(F.hidden ? 'Become visible again' : 'Become invisible', 'mask', () => { F.hidden = !F.hidden; saveFriends(); shareAll(true); }), item('Settings', 'gear', () => { S.page = 'Friends'; openKind('settings'); redrawSettings(); })];
 }
 function friendsDraw() {
   $('[data-b=friends]')?.replaceChildren(icon('friends'), asks.size + invites.size ? h('span.badge') : F && [...links.values()].some(isOn) ? h('span.badge.on') : '');
   if (F && !popped()?.contains(document.activeElement)) refill('friends', friendsKids);
 }
 function friendsSettings() {
-  if (!F) return h('p.dim', null, S.incognito ? 'Privát ablakban nincsenek barátok.' : 'Az eszköztár 👥 gombjával tudod bekapcsolni.');
+  if (!F) return h('p.dim', null, S.incognito ? 'There are no friends in private windows.' : 'You can turn it on with the 👥 button of the toolbar.');
   const skip = h('textarea.field', { value: F.skip, spellcheck: false, style: 'min-height:90px', oninput: debounce(e => { F.skip = e.target.value.toLowerCase(); saveFriends(); shareAll(); }, 500) });
-  return h('div', null, h('div.opt', null, h('div.lab', null, 'A neved a barátaidnál'), h('input.field', { value: F.name, maxLength: 40, style: 'max-width:240px', onchange: e => { F.name = e.target.value.trim() || F.name; saveFriends(); shareAll(true); } })),
-    ...F.list.map(f => h('div.opt', null, avatarOf(f), h('div.lab', null, f.name, h('small', null, 'Ezt látja: ' + LEVELS[f.share][0].toLowerCase())), h('button.btn', { onclick: () => askShare(f.name, f.share, v => { f.share = v; const L = links.get(f.pub); saveFriends(); L.sent = ''; share(L, true); redrawSettings(); }) }, 'Módosítás'))),
-    h('div.opt.tall', null, h('div.lab', null, 'Ezeket a webhelyeket soha senki ne lássa', h('small', null, 'Vesszővel elválasztva. A közös szobába sem kerülnek át.')), skip));
+  return h('div', null, h('div.opt', null, h('div.lab', null, 'Your name for your friends'), h('input.field', { value: F.name, maxLength: 40, style: 'max-width:240px', onchange: e => { F.name = e.target.value.trim() || F.name; saveFriends(); shareAll(true); } })),
+    ...F.list.map(f => h('div.opt', null, avatarOf(f), h('div.lab', null, raw(f.name), h('small', null, T`They see: ${tr(LEVELS[f.share][0])}`)), h('button.btn', { onclick: () => askShare(f.name, f.share, v => { f.share = v; const L = links.get(f.pub); saveFriends(); L.sent = ''; share(L, true); redrawSettings(); }) }, 'Change'))),
+    h('div.opt.tall', null, h('div.lab', null, 'Websites nobody may ever see', h('small', null, 'Separated by commas. They are hidden when you share a tab as well.')), skip));
 }
 /** A friend or room code typed or pasted anywhere. */
 function byCode(q) { q = q.trim(); if (/^PZB-[\w-]+$/.test(q)) { addFriend(q); return true; } if (/^PZR-[\w-]{22}$/.test(q)) { roomEnter(q); return true; } return false; }
@@ -321,10 +321,10 @@ const inviteText = () => T`Let’s browse together in Prizma! 🍿\nRoom code (p
 /** Shares the tab in front, or offers the ones that can be shared. */
 function roomPick(e) {
   const t = cur(); if (t.kind === 'web') return roomShare(t); const l = S.tabs.filter(t => t.kind === 'web' && shareable(t.url)); if (!l.length) return toast('Open a page first, then share it');
-  pop(e?.currentTarget, [h('h3', null, 'Which tab should they see?'), ...l.map(t => h('button.row', { onclick: () => { closePops(); activate(t.id); roomShare(t); } }, face(t), h('span', null, name(t))))]);
+  pop(e?.currentTarget, [h('h3', null, 'Which tab should they see?'), ...l.map(t => h('button.row', { onclick: () => { closePops(); activate(t.id); roomShare(t); } }, face(t), h('span', null, raw(name(t)))))]);
 }
 function roomDraw() {
-  const r = R, one = (m, id) => h('div.mate', null, h('i', { style: `background:${paint(id)}` }), avatarOf(m), h('span', null, id === r.id ? T`${F.name} (you)` : m.name, r.by === id ? h('small', null, 'shares the tab') : null), sharing() && id !== r.id ? h('label', null, 'May click', h('button.sw', { role: 'switch', 'aria-checked': !!m.can, 'aria-label': 'May click', onclick: () => roomCan(m, !m.can) })) : null);
+  const r = R, one = (m, id) => h('div.mate', null, h('i', { style: `background:${paint(id)}` }), avatarOf(m), h('span', null, id === r.id ? T`${F.name} (you)` : raw(m.name), r.by === id ? h('small', null, 'shares the tab') : null), sharing() && id !== r.id ? h('label', null, 'May click', h('button.sw', { role: 'switch', 'aria-checked': !!m.can, 'aria-label': 'May click', onclick: () => roomCan(m, !m.can) })) : null);
   r.who.replaceChildren(one(who(card()), r.id), ...[...r.mates].filter(([, m]) => m.name).map(([id, m]) => one(m, id))); roomButton(); S.tabs.forEach(drawTab); drawOmni();
 }
 const roomButton = () => R?.pick.replaceChildren(tr(sharing() && S.active === R.tab ? 'Stop sharing' : 'Share this tab'));
@@ -332,6 +332,6 @@ function roomView() {
   const i = field('Message…', x => { say_(who(card()), x); cast({ t: 'say', text: x }); i.value = ''; }); i.maxLength = 1000; const near = () => [...links.values()].filter(L => L.f.ok && isOn(L));
   setTimeout(roomDraw);
   return h('div.room', null, h('h3', null, 'Browsing together'), R.who,
-    h('div.btns', null, h('button.btn.go', { onclick: () => copy(inviteText(), 'The invitation is on the clipboard, send it to anyone!') }, 'Copy invitation'), h('button.btn', { onclick: e => near().length ? pop(e.currentTarget, near().map(L => h('button.row', { onclick: () => { closePops(); invite(L); } }, avatarOf(L.f), h('span', null, L.f.name)))) : toast('None of your friends is here right now') }, 'Call a friend'), R.pick = h('button.btn', { title: 'From now on everybody sees the tab you have in front', onclick: e => sharing() && S.active === R.tab ? roomStop() : roomPick(e) })),
+    h('div.btns', null, h('button.btn.go', { onclick: () => copy(inviteText(), 'The invitation is on the clipboard, send it to anyone!') }, 'Copy invitation'), h('button.btn', { onclick: e => near().length ? pop(e.currentTarget, near().map(L => h('button.row', { onclick: () => { closePops(); invite(L); } }, avatarOf(L.f), h('span', null, raw(L.f.name))))) : toast('None of your friends is here right now') }, 'Call a friend'), R.pick = h('button.btn', { title: 'From now on everybody sees the tab you have in front', onclick: e => sharing() && S.active === R.tab ? roomStop() : roomPick(e) })),
     h('p.dim', null, 'Everybody sees the shared tab live, exactly as it is on the screen of whoever shares it. Other tabs stay private.'), R.log, i, h('button.btn', { onclick: leave }, 'Leave'));
 }

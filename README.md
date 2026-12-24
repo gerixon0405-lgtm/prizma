@@ -1,60 +1,82 @@
+<div align="center">
+
+<img src="packaging/logo.svg" width="150" alt="">
+
 # Prizma
 
-Saját böngésző Rustban, Chromium-motorral (CEF 158), folyékonyüveg-felülettel. Magyarul.
+**A liquid glass web browser that you shape. Written in Rust, on Chromium's engine.**
 
-![Közös böngészés a Prizmában](kepek/kozos-bongeszes.png)
+[**Download for Windows and Linux**](https://github.com/gerixon0405-lgtm/prizma/releases/latest)
 
-## Letöltés
+English · Magyar · Deutsch · Español · Français
 
-**[A legfrissebb verzió letöltése](https://github.com/gerixon0405-lgtm/prizma/releases/latest)**
+![The start page of Prizma](docs/start.jpg)
 
-- **Windows 10/11 (64 bites):** töltsd le és futtasd a `PrizmaSetup.exe` fájlt. Nem kell hozzá rendszergazda. A telepítő nincs aláírva, ezért a SmartScreen figyelmeztethet: *További információ → Futtatás mindenképpen*.
-- **Linux (x86-64):** töltsd le a `prizma-linux-x64.tar.xz` csomagot, majd:
+</div>
+
+## Features
+
+- **Browse together, live.** Share a tab with a friend: they see it exactly as it is on your screen, with sound, and if you allow it they can click, scroll and type in it too.
+- **Reshape any page.** Press `Ctrl + E` on any website, then move, recolor, rewrite or paint over anything, or replace the whole page with your own. It stays that way.
+- **Chrome and Firefox add-ons.** Both stores work. Firefox add-ons are converted while they install; uBlock Origin works too.
+- **Yours down to the details.** Themes, light and dark mode, glass effect, tabs on any side, buttons, keys, animations, your own CSS.
+- **YouTube in the browser's style.** One switch gives YouTube the browser's background, glass, colors and animations.
+- **Friends.** See who is online and what they are looking at. You decide what each friend sees of you.
+- **Videos and live streams.** YouTube Live, Twitch and other H.264 videos play.
+- **Profiles, private windows, two pages side by side, a sidebar for your favorite sites.**
+
+![Browsing together: the shared tab is live on both sides](docs/together.jpg)
+
+![Edit mode on a website](docs/edit.jpg)
+
+<sub>The page in the pictures is Wikipedia’s [Prism (optics)](https://en.wikipedia.org/wiki/Prism_(optics)), CC BY-SA 4.0.</sub>
+
+## Install
+
+- **Windows 10/11 (64-bit):** download and run `PrizmaSetup.exe`. No administrator rights needed. The installer is not signed, so SmartScreen may warn you: choose *More info → Run anyway*.
+- **Linux (x86-64):** download `prizma-linux-x64.tar.xz`, then:
 
   ```bash
   tar -xJf prizma-linux-x64.tar.xz && prizma/telepites.sh
   ```
 
-  Eltávolítás: `~/.local/opt/prizma/telepites.sh --remove`. A profiljaid megmaradnak.
+  To remove it: `~/.local/opt/prizma/telepites.sh --remove`. Your profiles stay.
 
-A Prizma induláskor és hatóránként megnézi, van-e új verzió. Ha van, szól, és egy kattintással letölti, ellenőrzi és telepíti.
+Prizma looks for a new version when it starts and every six hours. If there is one, it tells you, and one click downloads, verifies and installs it.
 
-## Mit tud?
+The first start shows a short introduction where you pick the language and the look. You can change both any time under *Settings → Appearance*.
 
-- **Firefox- és Chrome-bővítmények.** A Firefox-kiegészítőket telepítéskor átalakítja, a uBlock Origin is működik.
-- **Barátok.** Láthatjátok, ki van itt és mit néz. Minden barátnál külön te döntöd el, mit lát belőled: semmit, csak azt, hogy online vagy, a webhely nevét vagy az oldal címét és linkjét is.
-- **Közös böngészés.** Hívj meg bárkit egy kóddal: együtt navigáltok, görgettek, látjátok egymás egérmutatóját, a videó mindenkinél ugyanott tart, és cseveghettek.
-- **Élő adások és videók.** A YouTube-közvetítések, a Twitch és minden más H.264-es videó is megy.
-- **YouTube a böngésző stílusában.** Egy kapcsolóval a YouTube is megkapja a böngésző hátterét, üvegét, színeit és animációit (*Beállítások → Megjelenés*).
-- **Edit mód.** Bármelyik oldalt átszabhatod: áthelyezés, színek, szövegek, képek, rajzolás, saját oldal.
-- **Testreszabás.** Témák, üveghatás, lapok fent, lent, balra vagy jobbra, gombok, billentyűk, animációk, saját CSS.
-- **Profilok, privát ablak, egymás melletti oldalak, oldalsáv.**
+## Friends and privacy
 
-## Barátok és adatvédelem
+- Until you turn friends on, Prizma does not connect anywhere because of them.
+- Nothing is ever shown from private windows, and you cannot enter a room from one.
+- Messages are end-to-end encrypted (X25519, AES-256-GCM). Free public MQTT relays carry them (HiveMQ, EMQX, Mosquitto). They cannot read the content, but they do see your IP address and when there is traffic. Nobody guarantees that they stay available.
+- Friends get links without the part after the `?`. Excluded sites (Gmail, for example, by default), addresses on your local network and your own files are never shown.
+- In a room, only the one shared tab is visible to the others. Its picture and sound travel directly between the browsers (WebRTC, encrypted), so the participants' browsers learn each other's IP addresses. Google's and Cloudflare's STUN servers help them find the way.
+- Clicking and typing is off until you allow it, separately for each person. Whatever they do in the shared tab happens with your accounts.
+- Anybody with the room code can enter, so only send it to people you want there.
+- If both networks are very strict, the two browsers may not reach each other. There is no server in between that could carry the picture instead.
 
-- Amíg nem kapcsolod be a barátokat, a Prizma egyáltalán nem csatlakozik sehova emiatt.
-- Privát ablakból soha semmi nem látszik, és onnan szobába sem lehet lépni.
-- Az üzenetek végpontok között titkosítottak (X25519, AES-256-GCM). Nyilvános, ingyenes MQTT-közvetítők továbbítják őket (HiveMQ, EMQX, Mosquitto): ezek a tartalmat nem látják, az IP-címedet és a forgalom idejét igen. Működésükre nincs garancia.
-- A barátok a linket a `?` utáni rész nélkül kapják meg. A kizárt webhelyek (alapból például a Gmail), a helyi hálózat címei és a saját fájljaid soha nem látszanak.
-- Közös szobában csak az az egy lap közös, annak viszont a teljes címét megkapják a többiek. Mindenki a saját fiókjával nézi az oldalt. A leütéseid és a jelszavaid nem mennek át, és mások nem tudnak a nevedben kattintani.
-- A szobakóddal bárki beléphet, ezért csak annak küldd el, akit várnak.
+## Building from source
 
-## Fordítás forráskódból
+- Linux: `packaging/install-linux.sh` builds and installs it. Tests: `cargo test --release --lib`
+- Windows installer, built on Linux: `packaging/build-windows.sh` (the tools it needs are listed at the top of the script)
+- The build scripts download the engine with `packaging/motor.sh`. It is the CEF package of [anomalyco/cef-builds](https://github.com/anomalyco/cef-builds): the same version as the official one, but with H.264 and AAC decoders. The script only accepts files with the SHA-256 fingerprints written in it.
+- H.264 and AAC are patented formats. If you distribute Prizma, it is up to you to find out whether you need a license for them.
+- Releasing: `packaging/release.sh 1.3.0 "What is new"`. Everybody gets it as an update.
 
-- Linux: `packaging/install-linux.sh` lefordítja és telepíti. Tesztek: `cargo test --release --lib`
-- Windows-telepítő Linuxon: `packaging/build-windows.sh` (a szükséges eszközök a szkript elején)
-- A motort a `packaging/motor.sh` tölti le, a fordító szkriptek maguktól meghívják. Ez az [anomalyco/cef-builds](https://github.com/anomalyco/cef-builds) CEF-csomagja: ugyanaz a verzió, mint a hivatalos, de H.264- és AAC-dekóderrel. A szkript csak a benne rögzített SHA-256 ujjlenyomatú fájlokat fogadja el.
-- A H.264 és az AAC szabadalmaztatott formátum. Ha továbbadod a Prizmát, neked kell utánajárnod, kell-e hozzá licenc.
-- Új verzió kiadása: `packaging/release.sh 1.2.0 "Mi változott"`. Ezt kapja meg mindenki frissítésként.
-
-| Fájl | Mire való |
+| File | What it is for |
 |---|---|
-| `src/lib.rs` | ablakok, lapok, profilok, letöltések, beállítások, frissítés |
-| `src/native.rs` | a lapok elhelyezése és kivágása (X11, Win32) |
-| `src/ext.rs`, `ui/ff-shim.js` | Firefox-kiegészítők átalakítása |
-| `ui/app.js`, `ui/style.css` | a böngésző felülete és témái |
-| `ui/friends.js`, `ui/room.js` | barátok és szobák, illetve ami a közös lapban fut |
-| `ui/editor.js`, `ui/page.js` | az oldalszerkesztő, illetve a mentett átalakítások alkalmazása |
-| `packaging/` | telepítők és kiadás |
+| `src/lib.rs` | windows, tabs, profiles, downloads, settings, updates |
+| `src/native.rs` | placing and cutting out the page windows (X11, Win32) |
+| `src/lang.rs`, `ui/lang/` | languages |
+| `src/ext.rs`, `ui/ff-shim.js` | converting Firefox add-ons |
+| `ui/app.js`, `ui/style.css` | the browser's interface and themes |
+| `ui/friends.js` | friends and rooms |
+| `ui/cast/`, `ui/room.js` | filming the shared tab, and what runs inside it |
+| `ui/editor.js`, `ui/page.js` | the page editor, and applying the saved changes |
+| `packaging/` | installers and releasing |
 
-A profilok helye: `~/.local/share/prizma`, Windowson `%LOCALAPPDATA%\Prizma`.
+**Adding a language:** the texts are in English in the source. Copy a file in `ui/lang/`, translate its right-hand side, then add the language to `LANGS` in `src/lang.rs` and `ui/app.js`, and its `.pak` file to the two build scripts.
+
+Profiles are stored in `~/.local/share/prizma`, on Windows in `%LOCALAPPDATA%\Prizma`.
